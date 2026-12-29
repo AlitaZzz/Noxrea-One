@@ -10,10 +10,10 @@ import { canonicalJson } from "@leosa/shared/canonical-json";
 import type { CanvasOperation } from "@leosa/shared/canvas-operations";
 
 /**
- * 幂等回执的请求摘要：`{ baseRevision, operations }` 的规范化 JSON 取 SHA-256。
+ * 幂等回执的请求摘要：`{ operations }` 的规范化 JSON 取 SHA-256。
  * 租约令牌不参与摘要（刷新后的新租约可重放同一批请求）。
  */
-export function canvasOperationsDigest(baseRevision: number, operations: readonly CanvasOperation[]): string {
-  const canonical = canonicalJson({ baseRevision, operations });
+export function canvasOperationsDigest(operations: readonly CanvasOperation[]): string {
+  const canonical = canonicalJson({ operations });
   return createHash("sha256").update(canonical).digest("hex");
 }

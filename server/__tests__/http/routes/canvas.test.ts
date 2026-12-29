@@ -44,9 +44,9 @@ import { router } from "@server/http/routes/canvas";
 import { connectionCount, resetCanvasPresence } from "@server/services/canvas/editor-lease";
 import {
   CanvasCoverKeyError,
+  CanvasFieldConflictError,
   CanvasLeaseLostError,
   CanvasMutationIdReusedError,
-  CanvasRevisionConflictError,
 } from "@server/services/canvas/project-write";
 import { CanvasOperationRejectedError } from "@leosa/shared/canvas-operations";
 
@@ -420,10 +420,9 @@ function patchOperations(body: unknown) {
 
 const operationsBody = {
   mutationId: "mutation-0001",
-  baseRevision: 3,
   lease: 42,
   operations: [
-    { type: "patch_node", id: "n1", set: [{ path: ["data", "label"], value: "x" }] },
+    { type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "a", value: "x" }] },
   ],
 };
 
@@ -474,21 +473,19 @@ describe("PATCH /api/canvas/projects/:id/operations（operations 保存契约）
       "01900000-0000-7000-8000-000000000001",
       {
         mutationId: "mutation-0001",
-        baseRevision: 3,
         lease: 42,
         operations: operationsBody.operations,
       },
     );
   });
 
-  it("请求信封非法（缺 lease / baseRevision 缺失或非正 / mutationId 非法 / operations 为空或超 500）：422 common.invalid_request", async () => {
+  it("请求信封非法（缺 lease / 含旧 baseRevision / mutationId 非法 / operations 为空或超 500）：422 common.invalid_request", async () => {
     const envelopeCases = [
       { ...operationsBody, operations: [] },
       { ...operationsBody, operations: Array.from({ length: 501 }, () => operationsBody.operations[0]) },
-      { mutationId: "mutation-0001", baseRevision: 3, operations: operationsBody.operations },
+      { mutationId: "mutation-0001", operations: operationsBody.operations },
       { ...operationsBody, mutationId: "short" },
-      { ...operationsBody, baseRevision: 0 },
-      { mutationId: "mutation-0001", lease: 42, operations: operationsBody.operations },
+      { ...operationsBody, baseRevision: 3 },
       { ...operationsBody, extra: 1 },
     ];
     for (const body of envelopeCases) {
@@ -531,13 +528,15 @@ describe("PATCH /api/canvas/projects/:id/operations（operations 保存契约）
     });
   });
 
-  it("版本冲突：409 canvas.project_revision_conflict 并携带当前版本", async () => {
-    mocks.applyCanvasProjectOperations.mockRejectedValueOnce(new CanvasRevisionConflictError(9));
+  it("字段冲突：409 canvas.field_conflict 并携带当前版本与 id / path / field", async () => {
+    mocks.applyCanvasProjectOperations.mockRejectedValueOnce(
+      new CanvasFieldConflictError(9, { id: "n1", path: ["data", "label"] }),
+    );
     const response = await patchOperations(operationsBody);
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({
-      error: "canvas.project_revision_conflict",
-      ctx: { revision: 9 },
+      error: "canvas.field_conflict",
+      ctx: { revision: 9, id: "n1", path: ["data", "label"] },
     });
   });
 

@@ -137,6 +137,33 @@ export async function getProjectRowForWriteTx(
 }
 
 /**
+ * 内容写事务内锁定项目行（PostgreSQL `FOR UPDATE`）：跨实例写串行化点。
+ * 后到事务在此等待前一个事务提交，拿到锁后再读取最新文档与回执。
+ */
+export async function lockProjectRowForContentWriteTx(
+  tx: DbTx,
+  id: string,
+  userId: string,
+): Promise<ProjectWriteRow | null> {
+  const rows = await tx.$queryRaw<
+    Array<{ id: string; revision: number; canvas_data: string; cover_key: string | null }>
+  >(Prisma.sql`
+    SELECT id, revision, canvas_data, cover_key
+    FROM canvas_projects
+    WHERE id = ${id} AND user_id = ${userId}::uuid
+    FOR UPDATE
+  `);
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    id: row.id,
+    revision: row.revision,
+    canvasData: parseJsonObject(row.canvas_data),
+    coverKey: row.cover_key,
+  } as ProjectWriteRow;
+}
+
+/**
  * 按同一事务内读到的行写入画布工程。
  * 只做单表写入：不做版本冲突判定、不解析封面、不写账本、不抛业务错误。
  * 内容字段写入时派生摘要并以数据库原子递增 revision。
@@ -164,10 +191,7 @@ export async function updateProjectRowTx(
   }
 
   try {
-    // 内容写附带读取时的 revision 作为条件（数据库层 CAS，纵深防御）：
-    // 即使未来出现绕过用户写锁的写方，也不会把旧 revision 的快照覆盖到新内容上
-    const where = patch.canvasData !== undefined ? { id: row.id, revision: row.revision } : { id: row.id };
-    const updated = await tx.canvasProject.update({ where, data });
+    const updated = await tx.canvasProject.update({ where: { id: row.id }, data });
     return {
       ...updated,
       canvasData: parseJsonObject(updated.canvasData),
@@ -231,19 +255,6 @@ export async function createCanvasMutationReceiptTx(
   });
 }
 
-/** 事务外只读查询回执（唯一约束冲突后的兜底重读，见 project-write 回执幂等）。 */
-export async function findCanvasMutationReceipt(
-  projectId: string,
-  mutationId: string,
-): Promise<{ payloadDigest: string; revision: number } | null> {
-  const row = await prisma.canvasMutationReceipt.findUnique({
-    where: { projectId_mutationId: { projectId, mutationId } },
-    select: { payloadDigest: true, revision: true, createdAt: true },
-  });
-  if (!row) return null;
-  if (!isCanvasMutationReceiptFresh(row.createdAt, Date.now())) return null;
-  return { payloadDigest: row.payloadDigest, revision: row.revision };
-}
 
 export async function deleteProject(id: string, userId: string) {
   return withUserWriteTx(userId, async (tx) => {

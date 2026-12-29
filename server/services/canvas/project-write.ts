@@ -1,18 +1,19 @@
 /**
- * 画布工程写用例（specs/platform/server-crud-service-boundary.md 第 2 节；
- * 保存协议与写入语义见 specs/canvas/canvas-save-operations-sync.md 规则 1、4、5）。
+ * 画布工程写用例（specs/canvas/canvas-operations-convergence.md；
+ * 服务端分层见 specs/platform/server-crud-service-boundary.md 第 2 节）。
  *
- * 编辑权租约、fencing、回执幂等、版本冲突与引用账本编排属于跨聚合用例：
+ * 编辑权租约、回执幂等、逐操作目标值收敛与引用账本编排属于跨聚合用例：
  * - 行读写只经 `crud/canvas` 的事务内原语，不直接访问 `tx.canvasProject.*`；
  * - operations 应用只经 `@leosa/shared/canvas-operations` 纯函数；
- * - 请求摘要与引用计数只经 `utils/canvas-*`；
- * - 内容、revision、摘要列、回执与封面在同一事务内落库。
+ * - 内容写事务先对项目行加 `FOR UPDATE` 行锁，跨实例串行化；
+ * - 只有内容实际变化才写项目行、递增 revision、更新摘要列与引用账本；
+ * - 回执与内容写在同一事务内创建（全部操作已满足时只创建回执，revision 不变）。
  */
 import { hashFromStorageKey } from "@leosa/shared/url";
-import { Prisma } from "@server/core/database/generated/client";
 import {
   applyCanvasOperations,
   CanvasOperationRejectedError,
+  type CanvasFieldConflictDetail,
   type CanvasOperationsRequest,
   type CanvasOperationsResponse,
 } from "@leosa/shared/canvas-operations";
@@ -21,10 +22,10 @@ import type { DbTx } from "@server/core/database/transaction";
 import { withUserWriteTx } from "@server/crud/user-write-lock";
 import {
   createCanvasMutationReceiptTx,
-  findCanvasMutationReceipt,
   findCanvasMutationReceiptTx,
   getProjectRevision,
   getProjectRowForWriteTx,
+  lockProjectRowForContentWriteTx,
   updateProjectRowTx,
   type ProjectRow,
   type ProjectWritePatch,
@@ -35,10 +36,13 @@ import { canvasOperationsDigest } from "@server/utils/canvas-operations";
 import { extractHashCountsFromCanvas, hashCountsEqual } from "@server/utils/canvas-hashes";
 import { isCurrentLease, withProjectGate } from "@server/services/canvas/editor-lease";
 
-/** 画布版本冲突错误（`baseRevision` 与当前 revision 不一致且非回执重放）。 */
-export class CanvasRevisionConflictError extends Error {
-  constructor(readonly currentRevision: number) {
-    super("canvas project revision conflict");
+/** 操作基线既不是目标值也不是当前值：字段 / 对象已被第三方改写。 */
+export class CanvasFieldConflictError extends Error {
+  constructor(
+    readonly currentRevision: number,
+    readonly detail: CanvasFieldConflictDetail = {},
+  ) {
+    super("canvas field conflict");
   }
 }
 
@@ -145,12 +149,13 @@ export async function updateProject(
 }
 
 /**
- * 画布内容写入的唯一前置路径（规则 5「`mutationId` 幂等回执」）：
- * 1. 项目写临界区内先校验编辑权租约（失效 → `CanvasLeaseLostError`）；
- * 2. 事务内先查回执：同请求摘要直接返回首次结果，不同摘要 → `CanvasMutationIdReusedError`；
- * 3. 无回执时要求 `row.revision === baseRevision`（否则 `CanvasRevisionConflictError`）；
- * 4. 应用 operations（失败抛 `CanvasOperationRejectedError`，整批回滚）；
- * 5. 同一事务内写 `canvasData`、`revision + 1`、摘要列、引用账本与回执。
+ * 画布内容写入唯一路径：
+ * 1. 项目写临界区内校验编辑权租约（失效 → `CanvasLeaseLostError`，优先于操作结果）；
+ * 2. 数据库事务内对项目行加 `FOR UPDATE` 行锁，读取回执：同摘要返回首次 revision，不同摘要 `CanvasMutationIdReusedError`；
+ * 3. 按数组顺序应用 operations（逐操作目标值收敛，失败抛 `CanvasOperationRejectedError`，整批回滚）；
+ * 4. 应用后校验 `isValidCanvasDocument`；
+ * 5. 内容实际变化 → 同事务写 canvasData、revision + 1、摘要列、引用账本、回执；
+ *    全部操作已满足 → 不写项目行、不递增 revision、不更新摘要 / 账本，只创建回执。
  */
 export async function applyCanvasProjectOperations(
   id: string,
@@ -161,58 +166,49 @@ export async function applyCanvasProjectOperations(
     if (!isCurrentLease(id, input.lease)) {
       throw await leaseLostError(id, userId);
     }
-    const digest = canvasOperationsDigest(input.baseRevision, input.operations);
-    try {
-      return await withUserWriteTx(userId, async (tx) => {
-        const row = await getProjectRowForWriteTx(tx, id, userId);
-        if (!row) return null;
-        const receipt = await findCanvasMutationReceiptTx(tx, id, input.mutationId);
-        if (receipt) {
-          if (receipt.payloadDigest === digest) {
-            return { revision: receipt.revision, mutationId: input.mutationId };
-          }
-          throw new CanvasMutationIdReusedError();
+    const digest = canvasOperationsDigest(input.operations);
+    return withUserWriteTx(userId, async (tx) => {
+      const row = await lockProjectRowForContentWriteTx(tx, id, userId);
+      if (!row) return null;
+      const receipt = await findCanvasMutationReceiptTx(tx, id, input.mutationId);
+      if (receipt) {
+        if (receipt.payloadDigest === digest) {
+          return { revision: receipt.revision, mutationId: input.mutationId };
         }
-        if (row.revision !== input.baseRevision) {
-          throw new CanvasRevisionConflictError(row.revision);
+        throw new CanvasMutationIdReusedError();
+      }
+      // 克隆后应用：`row.canvasData` 必须保持保存前形态供引用账本 diff 比较
+      let result: { document: Record<string, unknown>; changed: boolean };
+      try {
+        result = applyCanvasOperations(structuredClone(row.canvasData), input.operations);
+      } catch (error) {
+        if (error instanceof CanvasOperationRejectedError && error.reason === "canvas.field_conflict") {
+          throw new CanvasFieldConflictError(row.revision, error.detail ?? {});
         }
-        // 克隆后应用：`row.canvasData` 必须保持保存前形态供引用账本 diff 比较
-        const nextCanvasData = applyCanvasOperations(structuredClone(row.canvasData), input.operations);
-        // 写入后的文档必须仍可被客户端加载（与握手 / 本地记录解析同一信任边界）
-        if (!isValidCanvasDocument(nextCanvasData)) {
-          throw new CanvasOperationRejectedError(
-            "canvas.invalid_operation",
-            "operations 应用后的画布文档不符合最小结构",
-          );
-        }
-        const updated = await writeProjectRowWithLedgersTx(tx, userId, row, {
-          canvasData: nextCanvasData,
-        });
-        if (!updated) {
-          // P2025：行被并发删除，或 revision CAS 不匹配（纵深防御）
-          const latest = await getProjectRowForWriteTx(tx, id, userId);
-          if (latest) throw new CanvasRevisionConflictError(latest.revision);
-          return null;
-        }
-        const revision = updated.revision;
-        await createCanvasMutationReceiptTx(tx, {
-          projectId: id,
-          mutationId: input.mutationId,
-          payloadDigest: digest,
-          revision,
-        });
-        return { revision, mutationId: input.mutationId };
-      });
-    } catch (error) {
-      // 唯一约束兜底（规则 5.4）：并发相同 mutationId 的另一事务已先提交回执，
-      // 本事务整体回滚后按已提交回执判定（同摘要返回首次结果，不同摘要视为重用）
-      if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002")) {
         throw error;
       }
-      const receipt = await findCanvasMutationReceipt(id, input.mutationId);
-      if (!receipt) throw error;
-      if (receipt.payloadDigest !== digest) throw new CanvasMutationIdReusedError();
-      return { revision: receipt.revision, mutationId: input.mutationId };
-    }
+      // 写入后的文档必须仍可被客户端加载（与握手 / 本地记录解析同一信任边界）
+      if (!isValidCanvasDocument(result.document)) {
+        throw new CanvasOperationRejectedError(
+          "canvas.invalid_operation",
+          "operations 应用后的画布文档不符合最小结构",
+        );
+      }
+      let revision = row.revision;
+      if (result.changed) {
+        const updated = await writeProjectRowWithLedgersTx(tx, userId, row, {
+          canvasData: result.document,
+        });
+        if (!updated) return null;
+        revision = updated.revision;
+      }
+      await createCanvasMutationReceiptTx(tx, {
+        projectId: id,
+        mutationId: input.mutationId,
+        payloadDigest: digest,
+        revision,
+      });
+      return { revision, mutationId: input.mutationId };
+    });
   });
 }

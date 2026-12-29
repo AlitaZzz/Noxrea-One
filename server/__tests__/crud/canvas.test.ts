@@ -263,7 +263,7 @@ describe("updateProjectRowTx（单表写入原语）", () => {
 
     expect(mocks.update).toHaveBeenCalledWith({
       // 内容写 where 附带读取时 revision 作数据库层 CAS
-      where: { id: "p1", revision: 3 },
+      where: { id: "p1" },
       data: {
         canvasData: stringifyJson(canvasData),
         revision: { increment: 1 },
@@ -288,7 +288,7 @@ describe("updateProjectRowTx（单表写入原语）", () => {
     await updateProjectRowTx(TX as never, await readWriteRow(), { name: "n", canvasData, coverKey: null });
 
     expect(mocks.update).toHaveBeenCalledWith({
-      where: { id: "p1", revision: 3 },
+      where: { id: "p1" },
       data: {
         name: "n",
         canvasData: stringifyJson(canvasData),

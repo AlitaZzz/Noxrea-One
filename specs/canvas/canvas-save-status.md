@@ -69,7 +69,7 @@
 
 - 保存协议：请求形状、`baseRevision`、lease、`runProjectWrite` 串行、revision 单调推进、keepalive 64KB 与增量回落（保存协议与 keepalive 已被 [canvas-save-operations-sync.md](canvas-save-operations-sync.md) 取代；`runProjectWrite` 串行与 revision 单调推进不变）。
 - 三档防抖 2000/100/500ms、`MAX_SAVE_WAIT=10000ms`、`flushAndWait` 单次 5s / 整体 15s。
-- 401 保留 dirty、409 零重试、SSE evict、`clearExpired:false` 的既有语义（409 分流以 [canvas-save-operations-sync.md](canvas-save-operations-sync.md) 规则 6 为准）。
+- 401 保留 dirty、409 零重试、SSE evict、`clearExpired:false` 的既有语义（409 分流以 [canvas-operations-convergence.md](canvas-operations-convergence.md) 规则 5.3–5.5、6 为准）。
 - `canvas-document-store` 叶子地位、`CanvasSaveIntent`、`features/canvas/index.ts` 公共契约。
 - `CanvasRoot` / `CanvasSurface` 的 props、slots、ports、memo 边界。
 - 节点上传进度、生成中遮罩、全局通知的既有用法。
@@ -130,7 +130,7 @@
 | 保存成功且有补存诉求 | `saving` → `unsaved` → `saving` | 补存由 100ms 防抖重新派发 |
 | 5xx / 网络错误 / 无租约 | `unsaved` | 保持 dirty 并按既有延迟重试 |
 | 401 | `blocked` | 保留 dirty，停止自动重试 |
-| 409 `canvas.editor_lease_lost` / SSE evict / 握手令牌轮换 | `expired` | 零重试，`dirty=false`；其余 409 按 [canvas-save-operations-sync.md](canvas-save-operations-sync.md) 规则 6 分流 |
+| 409 `canvas.editor_lease_lost` / SSE evict / 握手令牌轮换 | `expired` | 零重试，`dirty=false`；其余 409 按 [canvas-operations-convergence.md](canvas-operations-convergence.md) 规则 5.3–5.5、6 分流 |
 | `offline` 事件 | `offline` | 清定时器，保留 dirty 与计时基准 |
 | `online` 事件（有 dirty） | `saving` | 立即补存 |
 | `online` 事件（无 dirty） | `saved`（已建立基线时） | 仅解除离线相位 |

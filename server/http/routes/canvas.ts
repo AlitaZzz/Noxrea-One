@@ -21,7 +21,7 @@ import {
 import {
   updateProject,
   applyCanvasProjectOperations,
-  CanvasRevisionConflictError,
+  CanvasFieldConflictError,
   CanvasLeaseLostError,
   CanvasCoverKeyError,
   CanvasMutationIdReusedError,
@@ -31,6 +31,7 @@ import {
   type CanvasOperationsRequest,
 } from "@leosa/shared/canvas-operations";
 import { ok, failCode } from "@server/core/response";
+import type { ErrorCtx } from "@leosa/shared";
 import { logEvent } from "@server/core/logger/utils";
 import { isValidId } from "@server/utils/id";
 import { isFeaturePromptId } from "@leosa/shared/prompt-catalog";
@@ -134,7 +135,7 @@ router.post("/api/canvas/projects", async (c) => {
 });
 
 // PUT /api/canvas/projects/:id：项目元数据（改名 / 封面）；画布内容只走 operations 接口。
-// 严格 schema 拒绝携带 canvasData / baseRevision / lease 的请求（422 common.invalid_request）。
+// 严格 schema 拒绝携带 canvasData / lease 的请求（422 common.invalid_request）。
 router.put("/api/canvas/projects/:id", async (c) => {
   const request = c.req.raw;
   const auth = await authenticateRequest(request);
@@ -180,7 +181,7 @@ router.patch("/api/canvas/projects/:id/operations", async (c) => {
   const body = await readJsonBody(c);
   if (body === INVALID_JSON) return failCode(400, "common.invalid_json");
 
-  // 两级校验：信封（mutationId / baseRevision / lease / operations 数组与上限）失败
+  // 两级校验：信封（mutationId / lease / operations 数组与上限）失败
   // 属请求契约错误 → common.invalid_request；逐条操作结构 / 路径 / 字段值非法 → canvas.invalid_operation
   const envelope = canvasOperationsEnvelopeSchema.safeParse(body);
   if (!envelope.success) return failCode(422, "common.invalid_request");
@@ -190,7 +191,6 @@ router.patch("/api/canvas/projects/:id/operations", async (c) => {
   try {
     const result = await applyCanvasProjectOperations(id, auth.user.id, {
       mutationId: envelope.data.mutationId,
-      baseRevision: envelope.data.baseRevision,
       lease: envelope.data.lease,
       operations: parsedOperations.data,
     } satisfies CanvasOperationsRequest);
@@ -204,15 +204,19 @@ router.patch("/api/canvas/projects/:id/operations", async (c) => {
         error.currentRevision !== null ? { revision: error.currentRevision } : undefined,
       );
     }
-    if (error instanceof CanvasRevisionConflictError) {
-      return failCode(409, "canvas.project_revision_conflict", { revision: error.currentRevision });
+    if (error instanceof CanvasFieldConflictError) {
+      const ctx: ErrorCtx = { revision: error.currentRevision };
+      if (error.detail.id !== undefined) ctx.id = error.detail.id;
+      if (error.detail.path !== undefined) ctx.path = error.detail.path;
+      if (error.detail.field !== undefined) ctx.field = error.detail.field;
+      return failCode(409, "canvas.field_conflict", ctx);
     }
     if (error instanceof CanvasMutationIdReusedError) {
       return failCode(409, "canvas.mutation_id_reused");
     }
     if (error instanceof CanvasOperationRejectedError) {
       const status = error.reason === "canvas.invalid_operation" ? 422 : 409;
-      return failCode(status, error.reason);
+      return failCode(status, error.reason, error.detail as ErrorCtx | undefined);
     }
     throw error;
   }

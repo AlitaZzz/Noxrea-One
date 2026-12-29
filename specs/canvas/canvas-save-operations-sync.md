@@ -71,7 +71,7 @@
 
 - **已确认基线（confirmed baseline）**：客户端最近一次收到服务端成功回执（或握手快照）对应的画布文档，是下一批 operations diff 的比较起点。
 - **本地记录（local record）**：IndexedDB 中按账号 + 项目保存的一份记录：本地文档 `document`、当前未确认批次 `pending`（可为空）、写入时间 `updatedAt`（7 天有效期判定）。
-- **待同步批次（pending batch）**：已写入本地记录、尚未收到服务端成功回执的一个请求：`{ mutationId, baseRevision, operations, snapshot, createdAt }`，其中 `snapshot` 是「已确认基线 + operations」所得的文档，用于确认后推进基线；`createdAt` 用于 7 天有效期判定。
+- **待同步批次（pending batch）**：已写入本地记录、尚未收到服务端成功回执的一个请求：`{ mutationId, operations, snapshot, createdAt }`，其中 `snapshot` 是「已确认基线 + operations」所得的文档，用于确认后推进基线；`createdAt` 用于 7 天有效期判定。
 - **服务端基线**：本次会话 SSE 握手快照或回执确认后的服务端文档。
 
 ## 已确认事项
@@ -109,91 +109,25 @@
 
 ### 3. 请求合同与分批
 
-1. 请求：`PATCH /api/canvas/projects/:id/operations`，请求体：
-
-   ```json
-   {
-     "mutationId": "客户端生成的一次请求身份",
-     "baseRevision": 12,
-     "lease": 42,
-     "operations": [
-       { "type": "patch_node", "id": "node-1",
-         "set": [{ "path": ["data", "prompt"], "value": "新的提示词" }],
-         "unset": [["data", "taskBinding"]] }
-     ]
-   }
-   ```
-
-   - `mutationId`：非空字符串，长度 8–128，客户端为每个批次生成一次（如 `crypto.randomUUID()`）；重试、重放必须复用同一个值。
-   - `baseRevision`：正整数，必填，等于生成该批次时的已确认 revision。
-   - `lease`：正整数，必填，当前会话 SSE 握手签发的编辑权租约令牌（重放时使用当前会话租约；租约令牌不参与 `payloadDigest`）。
-   - `operations`：数组，长度 1–500。
-   - 请求体沿用 `/api/canvas/*` 既有 10 MiB 上限（`server/http/app.ts`）。
-2. 分批：一次保存的 operations 超过 500 条，或序列化后请求体将超过 10 MiB 上限（留余量）时，客户端按原顺序拆成多个批次；批次之间串行提交——前一批确认后才发送下一批，并以下一批的 `baseRevision = 上一批响应 revision`、新的 `mutationId` 发送。若单条 operation 自身就使请求体超过 10 MiB 上限，该请求按 `common.body_too_large` 失败，按规则 6.2 的超限分流处理（不自动拆分单条操作、不进入恢复循环）。
-3. 成功响应：统一成功信封 `{ code: 200, data: { revision, mutationId }, msg }`（`ok()`）。`revision` 为该批提交后的项目版本（幂等重放时为首次提交的结果版本）；`data` 不包含 `canvasData` 正文与 `operations`。
-4. 每批确认后，客户端以响应 `revision` 更新本地版本，并把该批的 `snapshot` 设为新的已确认基线（不是当前本地文档——确认期间的新编辑进入下一轮 diff）。响应 `revision` 必须大于该批 `baseRevision`（否则按协议异常处理：保留批次与本地记录，按可重试失败退避）；仅当响应 `revision` 大于当前已确认 revision 时才推进基线与内容。握手已给出更新版本时（如基线 rev 10），重放旧批次命中的较早回执（如 rev 8）不得把已确认内容与版本回退，也不得用旧本地快照覆盖服务端更新的内容：本地文档已与当前基线一致时直接清除 `pending` 与记录；本地文档等于该批 `snapshot` 时直接采纳服务端基线并清除记录；本地文档有额外修改时保留该批 `pending`（供下次进入再次命中旧回执并提示）并进入规则 7.4 的恢复流程，由用户选择恢复或放弃。
+已由 [canvas-operations-convergence.md](canvas-operations-convergence.md)（2026-12-29 已确认并实现）规则 1、2、6 修订：请求信封为 `{ mutationId, lease, operations }`，不再携带 `baseRevision`；每个操作携带 `before` / `expected` 基线；响应 `revision` 只在内容实际变化时递增。批次条数上限（500）、序列化字节预算、批次间串行提交与 10 MiB 请求体上限的既有约束沿用本文技术影响 / 规则 12。
 
 ### 4. 操作语义与服务端应用
 
-1. 操作类型（JSON 对象，未知 `type` 或多余字段按 422 拒绝）：
-
-   | type | 字段 | 语义 |
-   | --- | --- | --- |
-   | `create_node` | `node` | 追加到 `nodes` 末尾；`node` 必须为 JSON 对象且 `id` 为非空字符串，当前节点集合中不存在同 id；最终文档须满足规则 4.3 文档最小结构 |
-   | `patch_node` | `id`、`set?`、`unset?`（至少一个非空） | 节点必须存在；`set` 为 `[{ path: string[], value }]` 列表，沿 `path` 下钻，中间层缺失时逐级创建普通对象，末段赋值为 `value`（可为 `null`，按 JSON 原样保存）；`unset` 为 `string[][]` 列表，删除末段键（路径不存在视为无操作）；`path` 不得为空数组或含非字符串/空字符串段；中间层不是普通对象时按 422 `canvas.invalid_operation` 拒绝（不得穿过数组）；末段的旧值可为任意 JSON 值（set 直接覆盖，unset 删除）；`set` 与 `unset` 不能同时为空（`canvas.invalid_operation`） |
-   | `remove_node` | `id` | 节点必须存在；不自动删除关联边；应用后不得存在以该节点为端点的边 |
-   | `create_edge` | `edge` | 追加到 `edges` 末尾；`edge` 必须为 JSON 对象且 `id`、`source`、`target` 为非空字符串、当前边集合中不存在同 id；最终文档须满足规则 4.3 文档最小结构，端点校验见规则 4.3 |
-   | `replace_edge` | `id`、`edge` | 边必须存在；`edge.id` 必须等于 `id`；整对象原位替换 |
-   | `remove_edge` | `id` | 边必须存在；从 `edges` 移除 |
-   | `set_field` | `field`、`value` | `field` 仅限 `viewport`（`{x,y,zoom}` 均为有限数且 `zoom > 0`）、`minimapVisible`（boolean）、`snapEnabled`（boolean）、`agentModel`（string 或 `null` 清空）；其他字段 422 |
-
-   `create_node` / `create_edge` 追加到数组末尾；`patch_node` 与 `replace_edge` 原位修改；`remove_*` 原位删除；数组顺序是文档的一部分。
-2. 一批 operations 在同一数据库事务内按数组顺序应用到当前 `canvasData`（缺失的 `nodes` / `edges` 视为空数组；白名单以外的存量顶层字段原样保留，不校验、不修改）。任何一条失败（对象缺失 `canvas.object_missing`、对象已存在 `canvas.object_conflict`、非法操作/字段值/路径 `canvas.invalid_operation`）整批回滚：不写内容、不递增 revision、不写回执、不更新账本。
-3. 应用后的校验：
-   - 最终文档必须通过 `@leosa/shared/canvas-document` 的 `isValidCanvasDocument`（客户端握手 / 本地记录解析与服务端写入共用同一信任边界）：节点 `id` / `type` 非空字符串、`position.x` / `position.y` 有限数、`data` 为对象、`parentId` 为字符串或缺省、节点 id 唯一；边 `id` / `source` / `target` 非空字符串且 id 唯一；`viewport` 为有限 `x` / `y` 且 `zoom > 0`；`minimapVisible` / `snapEnabled` 为布尔；`agentModel` 为字符串、`null` 或缺省。不满足（含 `create_node` 初始形状非法、`patch_node` 把节点字段改为非法形状）按 422 `canvas.invalid_operation` 拒绝整批，保证写入的任何文档都能被前端加载。
-   - 批内对象约束（只约束本批引入或改变的约束，不对存量悬空边等语义做全量重校验）：`create_edge` 的 `source`、`target` 必须存在于应用后的节点 id 集合；`remove_node` / `replace_edge` / `remove_edge` 的目标存在性；`replace_edge` 的 id 一致性；`remove_node` 后不得存在引用该节点的残留边（本批未一并移除则整批拒绝）；`set_field` 的值与字段白名单（规则 4.1）。
-4. 校验通过后在同一事务内：写 `canvasData`、`revision + 1`、派生摘要列（`deriveCanvasSummary`，`nodeCount` / `thumbnailSrc`）、按现有 `extractHashCountsFromCanvas` / `hashCountsEqual` 比较新旧文件引用计数并调用 `replaceSourceFileRefsTx` 更新账本（字段清单与语义按 [canvas-file-ref-ledger-coverage.md](canvas-file-ref-ledger-coverage.md) 规则 1–5，不在此复制）、写入回执（规则 5）。
+已由 [canvas-operations-convergence.md](canvas-operations-convergence.md) 规则 2、3、4 修订：逐操作目标值收敛（目标已满足 → no-op；当前值与基线匹配 → 应用；否则 `canvas.field_conflict`）；`remove_node` 无条件级联删除关联边；`unset` 条目改为 `{ path, before? }`；`create_*` / `replace_edge` / `remove_*` 携带对象基线。应用后的文档校验、引用账本（原规则 4.4：内容实际变化时同事务提取 / diff / 更新账本）与摘要列派生继续有效，入口见新 Spec 规则 5.1；全部操作已满足时不写项目行、不写账本。
 
 ### 5. `mutationId` 幂等回执
 
-1. 新表 `canvas_mutation_receipts`（Prisma 模型 + 迁移）按 `(projectId, mutationId)` 唯一，保存：`projectId`、`mutationId`、`payloadDigest`、`revision`、`createdAt`。`payloadDigest` 取请求 `{ baseRevision, operations }` 规范化 JSON 的 SHA-256（对象键递归按字典序排序、数组保序、无多余空白；只要求同一请求内容得到同一摘要）；回执不保存 `canvasData` 正文、`operations` 正文或用户提示词内容。
-2. 回执与画布内容、`revision + 1`、摘要列、引用账本在**同一事务**内创建；事务失败不留下可重放回执。
-3. 校验顺序（均在项目写临界区内）：租约校验 → 事务内查询回执 →
-   - 同 `(projectId, mutationId)` 且 `payloadDigest` 相同：直接返回首次提交的成功结果（首次提交的 `revision` 与 `mutationId`），不重复应用、不递增 revision、不报错；
-   - 同 `(projectId, mutationId)` 但 `payloadDigest` 不同：409 `canvas.mutation_id_reused`；
-   - 无回执：`row.revision === baseRevision` 才应用（规则 4）；不等则 409 `canvas.project_revision_conflict`（ctx 带当前 `revision`）。
-4. 相同 `mutationId` 的并发请求由 `(projectId, mutationId)` 唯一约束兜底：唯一冲突后重读回执按规则 5.3 判定，不重复应用。
-5. 回执保留 7 天，由服务端周期任务（随服务启动注册，分批删除，单次上限例如 1000 行）清理；超过 7 天的重复请求不再命中回执，按规则 5.3 的 revision 冲突处理。删除项目时在同一事务内删除该项目的全部回执。
+已由 [canvas-operations-convergence.md](canvas-operations-convergence.md) 规则 5 修订：事务先锁项目行（`SELECT … FOR UPDATE`）再查回执；`payloadDigest` 只覆盖 `{ operations }`；实际内容变化才写项目行并 `revision + 1`，全部 no-op 只写回执并保持 revision；回执 7 天 TTL / 清理 / 项目删除级联不变。无需回执时的全局 revision 门槛已删除，真实冲突由 `canvas.field_conflict` 表达。
 
 ### 6. 错误原因拆分与客户端分流
 
-1. 错误码在 `server/core/errors/codes.ts` 登记并补齐 `zh-CN` / `en-US` 文案：
-
-   | 原因 | HTTP | 含义 |
-   | --- | --- | --- |
-   | `canvas.editor_lease_lost` | 409 | 租约令牌不再有效（被其他页面实例抢占 / 握手轮换）；ctx 可带 `revision`；**取代**旧实现里与版本冲突共用的 `canvas.project_revision_conflict` |
-   | `canvas.project_revision_conflict` | 409 | `baseRevision` 与当前 revision 不一致，且非回执重放；ctx 带 `revision` |
-   | `canvas.mutation_id_reused` | 409 | 同 `mutationId` 不同请求内容 |
-   | `canvas.object_missing` | 409 | `patch_node` / `replace_edge` / `remove_node` / `remove_edge` 目标不存在 |
-   | `canvas.object_conflict` | 409 | `create_node` / `create_edge` 的 id 已存在 |
-   | `canvas.invalid_operation` | 422 | 操作结构、路径、字段值非法，或应用后校验失败（含悬空边） |
-
-   请求信封校验（`mutationId` 长度 / `baseRevision` / `lease` / `operations` 数组与 1–500 条上限 / 未知顶层字段）失败属请求契约错误，返回 422 `common.invalid_request`；`canvas.invalid_operation` 只表示逐条操作的结构 / 路径 / 字段值非法或应用后校验失败。客户端按响应错误码字段（`error`，即本文所称的机器可读原因）分流，不解析 `msg`。
-2. 客户端分流：
-   - `canvas.editor_lease_lost`，或 SSE `evict` / 握手令牌轮换 → 既有 `expired` 态（过期弹窗，唯一出口刷新）；本地记录保留，刷新后按规则 7.3 重放。
-   - `canvas.project_revision_conflict` / `canvas.object_missing` / `canvas.object_conflict` / `canvas.mutation_id_reused` / `canvas.invalid_operation` → **不进入 `expired`**；保留本地记录与本地文档，停止该页后续自动提交，按规则 7.4 处理。
-   - `common.body_too_large`（413 语义的请求体超限）→ 无法通过重试解决，停止自动提交、保留本地记录（清掉 `pending`、保留本地文档）并告知用户（不进入恢复循环弹窗）；新的编辑解除暂停并按当前文档重新 diff。
-  - 请求发出前的门控：批次在写前落盘本地记录之后、真正发出前再次校验「仍属当前会话代际、未过期、未离线、未被 401 暂停、仍持有派发时的同一租约令牌」；不满足时不发请求，保留待同步批次，由会话仍存活时按退避重排或由 `online` / 新编辑 / 握手解除阻塞后继续。
-  - 408 / 429 → 不进入恢复提示；保留批次按规则 9.1 退避重试（429 优先遵守 `Retry-After`，上限 30s）。
-  - 除 408 / 429 外其余未列出的 4xx 明确拒绝 → 同样不自动重试（规则 9.2），按非租约类拒绝进入规则 7.4 的恢复流程。
-   - 401 → 既有 `blocked`（保留本地记录，清除阻塞后不自动派发；由下一次编辑 / `flushOnHide` / `flushAndWait` 重放同一待同步批次）。若 401 走全局登录失效流程并触发账号会话切换，SaveManager 按规则 7 账号边界先以旧账号落盘当前文档并在旧会话内收尾；跳转登录页后重新进入画布由新会话按规则 7.3 恢复 / 重放。
-   - 5xx / 网络错误 / 超时 → 保留记录，按规则 9 退避重试。
+已由 [canvas-operations-convergence.md](canvas-operations-convergence.md) 规则 5.3–5.5、6 修订：删除 `canvas.project_revision_conflict` 与 `CanvasRevisionConflictError`；新增 409 `canvas.field_conflict`（ctx 含 `revision` 与可选 `id` / `path` / `field`）；客户端将 `canvas.field_conflict` 与其他非租约拒绝一样送入恢复流程。其余错误码（`editor_lease_lost` / `mutation_id_reused` / `object_missing` / `object_conflict` / `invalid_operation`）、重试 / 退避 / 超限分流保持不变。
 
 ### 7. 本地记录、重放与恢复
 
 1. **存储**：
    - IndexedDB（复用 `web` 既有 `idb` 依赖），独立数据库/对象 store；记录按当前登录账号（`userId`）+ `projectId` 隔离。不得复用 `web/src/lib/idb-cache.ts` 的「写入失败吞掉」骨架：本地记录是恢复数据源，写入/删除结果必须如实反馈给调用方。
-   - 每条记录：`{ userId, projectId, document, pending, updatedAt }`。`document` 为最近本地画布文档（结构同保存快照的清洗后 `CanvasData`）；`pending` 为当前唯一未确认批次 `{ mutationId, baseRevision, operations, snapshot, createdAt }` 或 `null`（同一时刻至多一个在途批次）；记录整体一次 `put` 原子落盘。读写通过串行队列执行，状态在队列任务执行时即时读取，后写覆盖前写且总是最新。
+   - 每条记录：`{ userId, projectId, document, pending, updatedAt }`。`document` 为最近本地画布文档（结构同保存快照的清洗后 `CanvasData`）；`pending` 为当前唯一未确认批次 `{ mutationId, operations, snapshot, createdAt }` 或 `null`（同一时刻至多一个在途批次）；记录整体一次 `put` 原子落盘。读写通过串行队列执行，状态在队列任务执行时即时读取，后写覆盖前写且总是最新。
    - 只有当前持有编辑权租约的页面可以写本地记录与重放；`expired` 后停止本地记录写入与网络提交（既有「过期后本地改动不保留」语义不变，记录中已有内容留待刷新后处理）。
 2. **写入时机**：
    - `document`：任何保存意图（`debounced` / `immediate` / `undo`）后节流写入（窗口 ≤500ms），并在 `visibilitychange(hidden)` / `pagehide` 时尝试 flush 本地记录（只写 IndexedDB，不发网络请求）。
@@ -205,9 +139,9 @@
    - 读取失败（IndexedDB 不可用、打开超时、读取异常）：与「无记录」严格区分——无法判断是否存在未同步改动，本页停用本地记录读写（不写入、不删除，避免用服务端快照覆盖已有待同步记录），以握手快照为基线照常在线保存；只记日志，不新增保存相位；下一次新会话重新尝试读取。IndexedDB 打开带超时（3s）且失败不永久缓存，超时后迟到的连接直接关闭；已打开连接被浏览器关闭（terminated）或阻塞其他标签页升级（blocking）时丢弃缓存连接，后续读写重新打开；仅清理当前连接，旧连接迟到的回调不得清掉新连接缓存。
 3. **会话开始时的重放**（SSE 握手采纳完成之后）：
    - 读取当前账号 + 项目的本地记录（经本地记录串行队列）。不存在 → 现状（以握手快照为基线，`saved`）。记录 `updatedAt` 或 `pending.createdAt` 距当前超过 7 天（与回执保留期一致，已确认事项 4）→ 不自动恢复 / 重放；若没有有效 `pending` 且本地文档与已确认基线一致（无可恢复差异），直接删除记录并保持 `saved`，否则按规则 7.4 进入恢复流程。检查期间若已被驱逐（`expired`）→ 保留记录、停止写入，等刷新后的新会话处理。
-   - 记录校验（本地记录与握手快照共用同一文档解析 / 校验信任边界）：`document` 无法通过校验 → 视为损坏记录，警告并删除记录，按服务端快照继续；`pending` 形状非法（`mutationId` 长度 8–128、`baseRevision` 正整数、`createdAt` 有限数、`operations` 为 1–500 条含字符串 `type` 的对象、`snapshot` 可通过文档校验）→ 警告并按无 `pending` 处理（保留本地 `document`，按当前基线重新 diff 保存）；`document` 合法但归一化落位失败同样按损坏记录处理。
+   - 记录校验（本地记录与握手快照共用同一文档解析 / 校验信任边界）：`document` 无法通过校验 → 视为损坏记录，警告并删除记录，按服务端快照继续；`pending` 形状非法（`mutationId` 长度 8–128、`createdAt` 有限数、`operations` 为 1–500 条含字符串 `type` 的对象且符合新协议形状、`snapshot` 可通过文档校验）→ 警告并按无 `pending` 处理（保留本地 `document`，按当前基线重新 diff 保存）；`document` 合法但归一化落位失败同样按损坏记录处理。
    - 存在 → 页面会话在本地记录检查（恢复本地文档或进入恢复提示）完成前停在加载门、不暴露画布（`useCanvasSession` 等待保存器 `waitForHydration` 完成才进入 `ready`；会话在检查挂起期间进入终态（missing / error / 过期 / 401）时，检查迟到完成不得把状态改为 `ready`）；检查期间不发布 `saved` 相位。加载门只等待读取与本地决策（恢复文档 / 设置状态 / 打开恢复提示），不等待本地记录写入或删除完成（异步执行）；以握手快照为本会话的已确认基线，以记录的 `document` 作为当前画布文档（替代握手恢复的服务端快照内容；撤销历史保持清空，整份文档替换时同步清空旧文档节点的编辑态宿主），然后：
-     1. `pending` 非空：用原 `mutationId`、`baseRevision`、`operations` 携带当前会话租约重发该批（先于任何新 diff；本地阶段完成后加载门即放行，网络重放不阻塞页面就绪）。
+     1. `pending` 非空：用原 `mutationId`、`operations` 携带当前会话租约重发该批（先于任何新 diff；本地阶段完成后加载门即放行，网络重放不阻塞页面就绪）。
      2. 成功（含同 ID 幂等回执）→ 清除 `pending`；回执版本领先当前基线时基线推进到 `pending.snapshot` 与响应 `revision`；命中不领先当前基线的较早回执时按规则 3.4 处理（本地无额外修改则采纳服务端基线并清除记录，否则进入恢复流程）。
      3. `canvas.editor_lease_lost` → 进入 `expired`，停止重放。
      4. 其他明确拒绝（规则 6.2 所列非租约、非超限原因）→ 停止自动重放，保留记录与本地文档，进入规则 7.4 恢复流程。
@@ -216,7 +150,7 @@
    - 本地记录检查完成前发生的驱逐：保留记录、不恢复不重放、停止写入。
 4. **不可重放拒绝的恢复流程**：
    - 会话开始重放被拒（规则 7.3 第 4 步）：画面上保持本地 `document`，弹出恢复提示（`expired` 过期弹窗之外的新弹窗/对话框），两个动作：
-     - **恢复本地修改**：以本次握手快照为基线，把本地 `document` 与该基线重新 diff 生成新的批次（全新 `mutationId`，`baseRevision = 握手 revision`），先用新批次替换 `pending` 落盘（write-ahead）再提交，成功后回到正常流程。再次被拒时重新显示同一 `restore` 提示（不降级为刷新提示），不自动循环。
+     - **恢复本地修改**：以本次握手快照为基线，把本地 `document` 与该基线重新 diff 生成新的批次（全新 `mutationId`，逐操作 `before` / `expected` 取握手基线），先用新批次替换 `pending` 落盘（write-ahead）再提交，成功后回到正常流程。再次被拒时重新显示同一 `restore` 提示（不降级为刷新提示），不自动循环。
      - **放弃本地修改**：删除本地记录，以服务端快照替换当前画布文档（撤销历史清空、节点编辑态宿主清空），回到正常保存。
    - 会话内正常提交收到非租约类拒绝：保留记录与本地文档，停止自动提交，提示刷新页面；刷新后由规则 7.3 / 7.4 处理（不自动丢记录）。
    - 恢复提示可关闭但不算作出选择：本地记录与本地文档保留、不自动提交、本地记录冻结（规则 7.2），下次进入该画布时再次按规则 7.3 处理并提示。关闭后保存状态指示器显示「处理未保存修改」入口，可重新打开同一恢复提示（不改变冻结记录与不自动提交语义）。
@@ -282,9 +216,9 @@
 
 ### 服务端（`server/`、`shared/`、`prisma/`）
 
-- `server/http/routes/canvas.ts`：新增 `PATCH /api/canvas/projects/:id/operations`；`PUT` 拒绝 `canvasData`；删除旧 `PATCH` 增量路由；错误映射按原因拆分（`editor_lease_lost` 与 `project_revision_conflict` 分开）。
-- `server/schemas/canvas.ts`：新增 operations 请求 zod schema（1–500 条、`mutationId` 长度、各操作结构）；删除 `canvasDeltaSchema`；`canvasUpdateSchema` 移除 `canvasData` / `baseRevision` / `lease`。
-- 新增 `server/utils/canvas-operations.ts`：请求摘要 `canvasOperationsDigest`（对 `{ baseRevision, operations }` 规范化 JSON 取 SHA-256）；`applyCanvasOperations(document, operations)` 纯函数位于 `shared/canvas-operations.ts`（失败抛出带 `reason` 的 `CanvasOperationRejectedError` 供路由映射），规范化 JSON 位于 `shared/canonical-json.ts`。
+- `server/http/routes/canvas.ts`：新增 `PATCH /api/canvas/projects/:id/operations`；`PUT` 拒绝 `canvasData`；删除旧 `PATCH` 增量路由；错误映射按原因拆分（`editor_lease_lost` 与 `field_conflict` 分开）。
+- `server/schemas/canvas.ts`：新增 operations 请求 zod schema（1–500 条、`mutationId` 长度、各操作结构与 `before` / `expected` 基线）；删除 `canvasDeltaSchema`；`canvasUpdateSchema` 移除 `canvasData` / `lease`。
+- 新增 `server/utils/canvas-operations.ts`：请求摘要 `canvasOperationsDigest`（对 `{ operations }` 规范化 JSON 取 SHA-256）；`applyCanvasOperations(document, operations)` 纯函数位于 `shared/canvas-operations.ts`（失败抛出带 `reason` 的 `CanvasOperationRejectedError` 供路由映射），规范化 JSON 位于 `shared/canonical-json.ts`。
 - `server/services/canvas/project-write.ts`：新增 operations 写用例（临界区租约校验 → 事务内回执/版本校验 → 应用 → 写行/摘要/账本/回执 → 返回 `revision`）；删除 `updateProject` 的 `canvasData` 分支与 `updateProjectDelta`；新增对象缺失/存在冲突/无效操作/回执复用错误类型。
 - `prisma/schema.prisma` 新增 `CanvasMutationReceipt` 与迁移（唯一索引 `(projectId, mutationId)`）；`deleteProject` 事务内删除回执。
 - `server/core/errors/codes.ts` 登记规则 6 的新错误码；`web/src/lib/i18n/zh-CN.json` 与 `en-US.json` 补 `error.canvas.*` 文案。
@@ -307,7 +241,7 @@
 | 408 / 429 | 保留记录按退避重试同一批次；429 遵守 `Retry-After`（上限 30s）；不进入恢复提示 / 过期 |
 | 401 | `blocked`；本地记录保留；重新登录或同租约握手清除阻塞后不自动派发，由下一次编辑 / `flushOnHide` / `flushAndWait` 重放同一待同步批次 |
 | 409 `canvas.editor_lease_lost` / SSE `evict` | `expired` 过期弹窗（唯一出口刷新）；本地记录保留，刷新后进入规则 7.3 重放 |
-| 409 `canvas.project_revision_conflict` / `object_missing` / `object_conflict` / `mutation_id_reused` / 422 `invalid_operation` | 不进入 `expired`；保留记录与本地文档，停止自动提交，进入规则 7.4 恢复流程 |
+| 409 `canvas.field_conflict` / `object_missing` / `object_conflict` / `mutation_id_reused` / 422 `invalid_operation` | 不进入 `expired`；保留记录与本地文档，停止自动提交，进入规则 7.4 恢复流程 |
 | 恢复提示出现时用户离开页面（或关闭提示后继续编辑 / 卸载） | 记录冻结、保持触发提示时的原始内容；下次进入画布按规则 7.3 再走一遍并在被拒时再次提示 |
 | 本地记录写入失败（IndexedDB 不可用 / 配额不足） | 不阻断在线保存与重试；保持内存 dirty 与既有离开提示；只记日志，不新增相位 |
 | 本地记录读取失败（会话开始 IndexedDB 不可用 / 打开超时 / 读取异常） | 本页停用本地记录读写（不覆盖已有记录），以握手快照为基线照常在线保存；只记日志，不新增相位；下一次新会话重新尝试读取 |
@@ -332,7 +266,7 @@
 2. 批内任一条失败（对象缺失、对象已存在、非法操作、悬空边）整批回滚：内容、revision、摘要列、账本、回执均不变，返回对应原因（`canvas.object_missing` / `canvas.object_conflict` / `canvas.invalid_operation`）。
 3. 成功写入在同一事务内完成：`canvasData`、`revision + 1`、`nodeCount` / `thumbnailSrc`、引用账本、回执；注入写入失败时事务回滚且无回执。
 4. 幂等：同 `mutationId` 同 `payloadDigest` 重放返回首次 `revision`、不重复应用、revision 不递增；同 `mutationId` 不同请求内容返回 409 `canvas.mutation_id_reused`。
-5. 错误分流：无效租约 → 409 `canvas.editor_lease_lost`；新 `mutationId` + 旧 `baseRevision` → 409 `canvas.project_revision_conflict`（ctx 带当前 revision）；请求信封非法（`baseRevision` 缺失、`operations` 为空或超过 500、缺 `lease` 等）→ 422 `common.invalid_request`；未知操作类型 / 路径 / 字段值非法 → 422 `canvas.invalid_operation`。
+5. 错误分流：无效租约 → 409 `canvas.editor_lease_lost`；真实字段冲突 → 409 `canvas.field_conflict`（ctx 带当前 revision 与 id / path / field）；请求信封非法（携带旧 `baseRevision`、`operations` 为空或超过 500、缺 `lease` 等）→ 422 `common.invalid_request`；未知操作类型 / 路径 / 字段值非法 → 422 `canvas.invalid_operation`。
 6. `PUT` 携带 `canvasData` → 422；`PUT` 仅元数据（改名 / 封面）成功且不递增 revision；旧 `PATCH` 增量路由不存在。
 7. 回执清理：创建超过 7 天的回执被清理任务按批删除；未超期回执保留；回执行不含 `canvasData` / `operations` 正文；删除项目删除该项目全部回执。
 8. `/api/canvas/*` 10 MiB 上限对超限 operations 请求返回既有超限错误。
@@ -340,9 +274,9 @@
 ### 客户端（单元 / 组件测试）
 
 9. diff：节点增删改、边增删改、顶层字段变化分别生成正确的 operations；无变化不生成；清洗剔除的运行时字段/未解决上传节点不产生操作；同一对象一次 diff 至多一个节点/边操作；空 diff 时不发请求、不写 `pending`。
-10. 分批：超过 500 条或超字节上限时按原顺序拆批、串行发送，前一批确认后才发下一批；每批 `mutationId` 唯一、`baseRevision` 取自上一批响应；确认期间的新编辑进入下一轮 diff。
+10. 分批：超过 500 条或超字节上限时按原顺序拆批、串行发送，前一批确认后才发下一批；每批 `mutationId` 唯一；响应 revision 推进已确认基线（仅领先时），确认期间的新编辑进入下一轮 diff。
 11. 本地记录：编辑后 ≤500ms 节流写入 `document`；发送前写入 `pending`（write-ahead）并先于请求落盘；回执确认后清除 `pending` 并推进基线；全部一致后删除记录；写入失败不阻断在线保存。
-12. 会话开始重放：存在记录时以 `document` 为当前内容、先重放 `pending`（同 `mutationId`/`baseRevision`/`operations`），成功后同步剩余差异或进入 `saved`；不存在记录时行为与现状一致；记录处理完成前不发布 `saved`。
+12. 会话开始重放：存在记录时以 `document` 为当前内容、先重放 `pending`（同 `mutationId`/`operations`），成功后同步剩余差异或进入 `saved`；不存在记录时行为与现状一致；记录处理完成前不发布 `saved`。
 13. 响应丢失/刷新：已提交但响应丢失的批次重放命中回执后不重复应用，客户端正确推进 revision 与基线；断网编辑后关闭重开在恢复网络后成功提交。
 14. 抢占：第二标签页握手后旧页 `expired` 且不再写本地记录/发请求；新页读取同账号同浏览器记录并重放；旧页刷新后不丢本地改动（以记录为准恢复）。
 15. 401 `blocked` 保留记录；重新登录/同租约握手清除阻塞后不自动派发，下一次编辑 / `flushOnHide` / `flushAndWait` 重放同一待同步批次。

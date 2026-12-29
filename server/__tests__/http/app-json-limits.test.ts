@@ -44,7 +44,6 @@ describe("画布域 JSON 端点 10MiB 请求体上限", () => {
   it("operations 请求体超过 10MiB → 413 common.body_too_large", async () => {
     const body = JSON.stringify({
       mutationId: "mutation-limit-0001",
-      baseRevision: 1,
       lease: 1,
       operations: [{ type: "create_node", node: { id: "n1", data: { pad: "x".repeat(10 * 1024 * 1024) } } }],
     });

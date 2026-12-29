@@ -23,7 +23,7 @@ export const canvasCreateSchema = z
   .strict();
 
 /**
- * 项目元数据更新（改名 / 封面）。严格模式：携带 `canvasData`、`baseRevision`、`lease`
+ * 项目元数据更新（改名 / 封面）。严格模式：携带 `canvasData`、`lease`
  * 等画布内容字段的请求一律校验失败（422），内容保存只走 operations 接口。
  */
 export const canvasUpdateSchema = z
@@ -45,7 +45,15 @@ const requiredJsonValueSchema = z.custom<CanvasJsonValue>((value) => value !== u
 const patchSetEntrySchema = z
   .object({
     path: fieldPathSchema,
+    before: requiredJsonValueSchema.optional(),
     value: requiredJsonValueSchema,
+  })
+  .strict();
+
+const patchUnsetEntrySchema = z
+  .object({
+    path: fieldPathSchema,
+    before: requiredJsonValueSchema.optional(),
   })
   .strict();
 
@@ -55,20 +63,30 @@ const patchNodeSchema = z
     type: z.literal("patch_node"),
     id: nonEmptyIdSchema,
     set: z.array(patchSetEntrySchema).optional(),
-    unset: z.array(fieldPathSchema).optional(),
+    unset: z.array(patchUnsetEntrySchema).optional(),
   })
   .strict();
-const removeNodeSchema = z.object({ type: z.literal("remove_node"), id: nonEmptyIdSchema }).strict();
+const removeNodeSchema = z
+  .object({ type: z.literal("remove_node"), id: nonEmptyIdSchema, expected: jsonObjectSchema })
+  .strict();
 const createEdgeSchema = z.object({ type: z.literal("create_edge"), edge: jsonObjectSchema }).strict();
 const replaceEdgeSchema = z
-  .object({ type: z.literal("replace_edge"), id: nonEmptyIdSchema, edge: jsonObjectSchema })
+  .object({
+    type: z.literal("replace_edge"),
+    id: nonEmptyIdSchema,
+    edge: jsonObjectSchema,
+    expected: jsonObjectSchema,
+  })
   .strict();
-const removeEdgeSchema = z.object({ type: z.literal("remove_edge"), id: nonEmptyIdSchema }).strict();
+const removeEdgeSchema = z
+  .object({ type: z.literal("remove_edge"), id: nonEmptyIdSchema, expected: jsonObjectSchema })
+  .strict();
 const setFieldSchema = z
   .object({
     type: z.literal("set_field"),
     field: z.enum(CANVAS_SET_FIELDS),
     value: requiredJsonValueSchema,
+    before: requiredJsonValueSchema.optional(),
   })
   .strict();
 
@@ -90,7 +108,6 @@ const canvasOperationSchema = z.discriminatedUnion("type", [
 export const canvasOperationsEnvelopeSchema = z
   .object({
     mutationId: z.string().min(CANVAS_MUTATION_ID_MIN_LENGTH).max(CANVAS_MUTATION_ID_MAX_LENGTH),
-    baseRevision: pgPositiveIntSchema,
     // 编辑权租约令牌（fencing token）：必须携带，由写用例在项目写临界区内校验
     lease: pgPositiveIntSchema,
     operations: z.array(z.unknown()).min(1).max(CANVAS_OPERATIONS_MAX_PER_REQUEST),

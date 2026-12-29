@@ -51,8 +51,8 @@ export const ERROR_CODES = [
   "canvas.node_not_found",
   /** 编辑权租约令牌已失效（被其他页面实例抢占 / 握手轮换） */
   "canvas.editor_lease_lost",
-  /** 项目版本已变化（baseRevision 与当前 revision 不一致，且非回执重放） */
-  "canvas.project_revision_conflict",
+  /** 操作基线既不是当前值也不是目标值（字段 / 对象已被第三方改写） */
+  "canvas.field_conflict",
   /** 同一 mutationId 携带了不同的请求内容 */
   "canvas.mutation_id_reused",
   /** operations 的目标节点/连线不存在 */

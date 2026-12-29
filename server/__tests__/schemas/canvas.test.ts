@@ -25,11 +25,12 @@ describe("画布更新请求契约", () => {
 });
 
 describe("operations 保存请求契约", () => {
+  const node = { id: "n1", type: "image-node", data: { src: "key" } };
+  const edge = { id: "e1", source: "n1", target: "n2" };
   const base = {
     mutationId: "mutation-0001",
-    baseRevision: 3,
     lease: 42,
-    operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], value: "x" }] }],
+    operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "a", value: "x" }] }],
   };
 
   // 与路由同序：先校验信封，再逐条校验 operations
@@ -39,39 +40,46 @@ describe("operations 保存请求契约", () => {
     return canvasOperationsListSchema.safeParse(envelope.data.operations);
   }
 
-  it("合法请求通过：全部七类操作与可选 set/unset", () => {
+  it("合法请求通过：全部七类操作与可选 baseline 字段", () => {
     expect(parseOperationsRequest(base).success).toBe(true);
     expect(parseOperationsRequest({
       ...base,
       operations: [
-        { type: "create_node", node: { id: "n1" } },
-        { type: "patch_node", id: "n1", unset: [["data", "taskBinding"]] },
-        { type: "remove_node", id: "n1" },
-        { type: "create_edge", edge: { id: "e1", source: "n1", target: "n2" } },
-        { type: "replace_edge", id: "e1", edge: { id: "e1", source: "n1", target: "n2" } },
-        { type: "remove_edge", id: "e1" },
+        { type: "create_node", node },
+        { type: "patch_node", id: "n1", unset: [{ path: ["data", "taskBinding"] }, { path: ["data", "x"], before: null }] },
+        { type: "patch_node", id: "n1", set: [{ path: ["data", "new"], value: null }] },
+        { type: "remove_node", id: "n1", expected: node },
+        { type: "create_edge", edge },
+        { type: "replace_edge", id: "e1", edge: { ...edge, source: "n2", target: "n1" }, expected: edge },
+        { type: "remove_edge", id: "e1", expected: edge },
         { type: "set_field", field: "viewport", value: { x: 0, y: 0, zoom: 1 } },
-        { type: "set_field", field: "agentModel", value: null },
+        { type: "set_field", field: "agentModel", value: null, before: "old" },
       ],
     }).success).toBe(true);
   });
 
-  it("拒绝越界与结构非法请求", () => {
+  it("拒绝越界、旧协议字段与结构非法请求", () => {
     expect(parseOperationsRequest({ ...base, operations: [] }).success).toBe(false);
     expect(parseOperationsRequest({ ...base, operations: Array.from({ length: 501 }, () => base.operations[0]) }).success).toBe(false);
     expect(parseOperationsRequest({ ...base, mutationId: "short" }).success).toBe(false);
     expect(parseOperationsRequest({ ...base, mutationId: "m".repeat(129) }).success).toBe(false);
-    expect(parseOperationsRequest({ ...base, baseRevision: 0 }).success).toBe(false);
+    // 旧全局 baseRevision 已移除，出现在信封中即严格拒绝
+    expect(parseOperationsRequest({ ...base, baseRevision: 3 }).success).toBe(false);
     expect(parseOperationsRequest({ ...base, lease: 0 }).success).toBe(false);
-    const withoutLease = { mutationId: base.mutationId, baseRevision: base.baseRevision, operations: base.operations };
+    const withoutLease = { mutationId: base.mutationId, operations: base.operations };
     expect(parseOperationsRequest(withoutLease).success).toBe(false);
     expect(parseOperationsRequest({ ...base, extra: 1 }).success).toBe(false);
     expect(parseOperationsRequest({ ...base, operations: [{ type: "unknown" }] }).success).toBe(false);
-    expect(parseOperationsRequest({ ...base, operations: [{ type: "patch_node", id: "n1", set: [{ path: [] , value: 1 }] }] }).success).toBe(false);
+    expect(parseOperationsRequest({ ...base, operations: [{ type: "patch_node", id: "n1", set: [{ path: [], value: 1 }] }] }).success).toBe(false);
+    // unset 旧字符串数组形状不再接受
+    expect(parseOperationsRequest({ ...base, operations: [{ type: "patch_node", id: "n1", unset: [["data", "x"]] }] }).success).toBe(false);
+    expect(parseOperationsRequest({ ...base, operations: [{ type: "remove_node", id: "n1" }] }).success).toBe(false);
+    expect(parseOperationsRequest({ ...base, operations: [{ type: "replace_edge", id: "e1", edge }] }).success).toBe(false);
+    expect(parseOperationsRequest({ ...base, operations: [{ type: "remove_edge", id: "e1" }] }).success).toBe(false);
     expect(parseOperationsRequest({ ...base, operations: [{ type: "set_field", field: "title", value: 1 }] }).success).toBe(false);
   });
 
-  it("元数据更新严格拒绝 canvasData / baseRevision / lease", () => {
+  it("元数据更新严格拒绝 canvasData / lease", () => {
     expect(canvasUpdateSchema.safeParse({ canvasData: { nodes: [] } }).success).toBe(false);
     expect(canvasUpdateSchema.safeParse({ name: "x", baseRevision: 3 }).success).toBe(false);
     expect(canvasUpdateSchema.safeParse({ name: "x", lease: 42 }).success).toBe(false);
