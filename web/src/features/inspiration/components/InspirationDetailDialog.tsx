@@ -82,6 +82,7 @@ function InspirationDetailContent({
   const safeSourceUrl = isSafeInspirationSourceUrl(entry.sourceUrl) ? entry.sourceUrl : null;
   const showCover = entry.coverUrl !== null && !failedCover;
   const hasMoreInfo =
+    Boolean(safeSourceUrl) ||
     Boolean(entry.description) ||
     entry.tags.length > 0 ||
     Boolean(entry.credit) ||
@@ -198,6 +199,16 @@ function InspirationDetailContent({
                             {entry.license}
                           </MoreInfoItem>
                         ) : null}
+                        {safeSourceUrl ? (
+                          <div className="border-t pt-3">
+                            <Button variant="ghost" size="xs" asChild>
+                              <a href={safeSourceUrl} target="_blank" rel="noopener noreferrer">
+                                <LinkOutlined />
+                                {t("inspirations.detail.viewOriginal")}
+                              </a>
+                            </Button>
+                          </div>
+                        ) : null}
                       </PopoverContent>
                     </Popover>
                   </div>
@@ -209,26 +220,16 @@ function InspirationDetailContent({
               <h3 className="text-sm font-medium text-foreground">
                 {t("inspirations.detail.promptTitle")}
               </h3>
-              <div className="flex items-center gap-1">
-                {safeSourceUrl ? (
-                  <Button variant="ghost" size="xs" asChild>
-                    <a href={safeSourceUrl} target="_blank" rel="noopener noreferrer">
-                      <LinkOutlined />
-                      {t("inspirations.detail.viewOriginal")}
-                    </a>
-                  </Button>
-                ) : null}
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  disabled={detailQuery.isPending || !prompt}
-                  onClick={() => void handleCopy()}
-                >
-                  <CopyOutlined />
-                  {t("inspirations.detail.copyPrompt")}
-                </Button>
-              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label={String(t("inspirations.detail.copyPrompt"))}
+                disabled={detailQuery.isPending || !prompt}
+                onClick={() => void handleCopy()}
+              >
+                <CopyOutlined />
+              </Button>
             </div>
 
             <div className="scrollbar-ui min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">
@@ -269,7 +270,7 @@ function InspirationDetailContent({
   );
 }
 
-/** 灵感详情弹窗：左右两栏大面板，按需加载 prompt，提示词标题行提供「查看原帖」与「复制提示词」。 */
+/** 灵感详情弹窗：左右两栏大面板，按需加载 prompt，提示词标题行提供复制图标按钮，「更多」Popover 提供原帖链接与附加信息。 */
 export function InspirationDetailDialog({ entry, onClose }: InspirationDetailDialogProps) {
   if (!entry) return null;
   // key 保证切换条目时重置封面失败状态与详情请求
