@@ -39,7 +39,7 @@ function GuestLoginButton() {
       type="button"
       variant="ghost"
       aria-label={t("auth.login.signIn")}
-      className="h-auto gap-2 rounded-lg bg-popover px-3 py-2 text-foreground"
+      className="h-auto gap-2 rounded-lg bg-card/70 px-3 py-2 text-foreground backdrop-blur-[10px]"
       onClick={() => openLogin()}
     >
       <UserOutlined className="size-4" />
@@ -156,7 +156,7 @@ export default function StudioAccountMenu({
             type="button"
             variant="ghost"
             aria-label={t("auth.accountSettings")}
-            className="h-auto gap-2 rounded-lg bg-popover px-2 py-1 text-foreground"
+            className="h-auto gap-2 rounded-lg bg-card/70 px-2 py-1 text-foreground backdrop-blur-[10px]"
           >
             <div className="flex size-8 items-center justify-center overflow-hidden rounded-full text-xs font-bold">
               <ResolvedImage

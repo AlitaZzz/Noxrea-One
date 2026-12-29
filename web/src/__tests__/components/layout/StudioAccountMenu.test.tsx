@@ -95,6 +95,8 @@ describe("StudioAccountMenu 游客态", () => {
     expect(button.className).toContain("hover:bg-hover-overlay");
     expect(button.className).not.toContain("dark:hover:bg-muted");
     expect(button.className).not.toContain("hover:bg-muted");
+    expect(button.className).toContain("bg-card/70");
+    expect(button.className).toContain("backdrop-blur-[10px]");
     fireEvent.click(button);
     expect(mocks.openLogin).toHaveBeenCalledWith();
   });
@@ -107,6 +109,8 @@ describe("StudioAccountMenu 主题与语言二级菜单", () => {
     expect(trigger.className).toContain("hover:bg-hover-overlay");
     expect(trigger.className).not.toContain("dark:hover:bg-muted");
     expect(trigger.className).not.toContain("hover:bg-muted");
+    expect(trigger.className).toContain("bg-card/70");
+    expect(trigger.className).toContain("backdrop-blur-[10px]");
     const menu = openAccountMenu();
     expect(menu.className).toContain("w-(--radix-dropdown-menu-trigger-width)");
     expect(menu.className).toContain("min-w-56");
