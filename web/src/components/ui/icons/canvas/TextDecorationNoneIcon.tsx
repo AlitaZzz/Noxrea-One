@@ -18,7 +18,7 @@ export function TextDecorationNoneIcon({ className, style }: IconProps) {
       strokeLinecap="round"
       strokeLinejoin="round"
       className={className}
-      style={{ display: "inline-block", verticalAlign: "-0.125em", width: "1em", height: "1em", ...style }}
+      width="1em" height="1em" style={{ display: "inline-block", verticalAlign: "-0.125em", ...style }}
       aria-hidden="true"
     >
       <path d="M4 18h16" />

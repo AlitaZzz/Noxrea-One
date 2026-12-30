@@ -16,7 +16,7 @@ export function GroupIcon({ className, style }: IconProps) {
       viewBox="0 0 16 16"
       fill="none"
       className={className}
-      style={{ display: "inline-block", verticalAlign: "-0.125em", width: "1em", height: "1em", ...style }}
+      width="1em" height="1em" style={{ display: "inline-block", verticalAlign: "-0.125em", ...style }}
       aria-hidden="true"
       focusable="false"
     >

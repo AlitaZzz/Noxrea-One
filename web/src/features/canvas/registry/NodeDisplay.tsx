@@ -27,7 +27,11 @@ const NODE_ICONS: Record<string, typeof TextIcon> = {
 /** 节点类型在侧边栏中的显示顺序（由节点定义 displayOrder 派生） */
 export const NODE_TYPE_ORDER: readonly string[] = listNodeDefinitions().map((definition) => definition.type);
 
-/** 根据节点类型获取中性图标组件元素（继承 currentColor，由使用方控制颜色） */
+/**
+ * 根据节点类型获取中性图标组件元素（继承 currentColor，由使用方控制颜色）。
+ * 所有图标统一以 SVG `width/height="1em"` 属性声明默认尺寸（不写内联 width/height），
+ * 因此外层 CSS（如菜单 `[&_svg]:size-4`）可以一致地控制全部节点图标尺寸。
+ */
 export function getNodeTypeIcon(type: string) {
   const definition = getNodeDefinition(type);
   const Icon = (definition && NODE_ICONS[definition.iconKey]) || PictureOutlined;

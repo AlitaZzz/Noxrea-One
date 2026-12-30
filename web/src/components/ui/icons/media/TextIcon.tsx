@@ -21,7 +21,7 @@ export function TextIcon({ className, style }: TextIconProps) {
       aria-hidden="true"
       viewBox="0 0 16 16"
       className={className}
-      style={{ display: "inline-block", width: "1em", height: "1em", verticalAlign: "-0.125em", ...style }}
+      width="1em" height="1em" style={{ display: "inline-block", verticalAlign: "-0.125em", ...style }}
     >
       <g transform="translate(1 0.5)">
         <path d="M9.33 14.62H0v-2.1h9.33zM14 10.44H0v-2.1h14zm0-4.17H0v-2.1h14zm0-4.17H0V0h14z" fill="currentColor" />

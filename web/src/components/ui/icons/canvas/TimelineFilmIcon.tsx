@@ -13,17 +13,18 @@ export function TimelineFilmIcon({ className, style, ...props }: IconProps) {
   return (
     <svg
       data-icon="timeline-film"
-      viewBox="0 0 48 48"
+      // 留出与其它 16 / 24 viewBox 图标一致的视觉内边距，避免满幅绘制显得过大
+      viewBox="-4 -4 56 56"
       fill="none"
       focusable="false"
       aria-hidden="true"
       {...props}
       className={className}
+      width="1em"
+      height="1em"
       style={{
         display: "inline-block",
         verticalAlign: "-0.125em",
-        width: "1em",
-        height: "1em",
         ...style,
       }}
     >

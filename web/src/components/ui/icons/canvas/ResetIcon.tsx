@@ -18,7 +18,7 @@ export function ResetIcon({ className, style }: IconProps) {
       strokeLinecap="round"
       strokeLinejoin="round"
       className={className}
-      style={{ display: "inline-block", verticalAlign: "-0.125em", width: "1em", height: "1em", ...style }}
+      width="1em" height="1em" style={{ display: "inline-block", verticalAlign: "-0.125em", ...style }}
       aria-hidden="true"
     >
       <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />

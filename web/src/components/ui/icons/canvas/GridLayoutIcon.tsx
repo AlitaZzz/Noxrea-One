@@ -14,7 +14,7 @@ export function GridLayoutIcon({ className, style }: IconProps) {
       viewBox="0 0 19.8 19.8"
       fill="none"
       className={className}
-      style={{ display: "inline-block", verticalAlign: "-0.125em", width: "1em", height: "1em", ...style }}
+      width="1em" height="1em" style={{ display: "inline-block", verticalAlign: "-0.125em", ...style }}
       aria-hidden="true"
     >
       <path

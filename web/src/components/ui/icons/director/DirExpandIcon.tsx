@@ -18,7 +18,7 @@ export function DirExpandIcon({ className, style }: IconProps) {
       strokeLinecap="round"
       strokeLinejoin="round"
       className={className}
-      style={{ display: "inline-block", verticalAlign: "-0.125em", width: "1em", height: "1em", ...style }}
+      width="1em" height="1em" style={{ display: "inline-block", verticalAlign: "-0.125em", ...style }}
       aria-hidden="true"
     >
       <path d="M4 9V4h5M20 15v5h-5M4 4l6 6M20 20l-6-6" />

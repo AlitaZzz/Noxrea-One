@@ -16,7 +16,7 @@ export function AgentIcon({ className, style }: IconProps) {
       version="1.1"
       viewBox="21 21 63 59"
       className={className}
-      style={{ display: "inline-block", verticalAlign: "-0.125em", width: "1em", height: "1em", ...style }}
+      width="1em" height="1em" style={{ display: "inline-block", verticalAlign: "-0.125em", ...style }}
       aria-hidden="true"
       fill="currentColor"
     >

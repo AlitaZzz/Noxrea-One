@@ -10,7 +10,7 @@ export function SmartLayoutIcon({ style, ...props }: SVGProps<SVGSVGElement>) {
       fill="none"
       aria-hidden="true"
       {...props}
-      style={{ display: "inline-block", verticalAlign: "-0.125em", width: "1em", height: "1em", ...style }}
+      width="1em" height="1em" style={{ display: "inline-block", verticalAlign: "-0.125em", ...style }}
     >
       <path
         stroke="currentColor"

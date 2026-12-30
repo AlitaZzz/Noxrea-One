@@ -8,7 +8,6 @@
 import { memo } from "react";
 import { useTranslation } from "react-i18next";
 
-import { PictureOutlined } from "@/components/ui/AppIcon";
 import ConnectionSideRail from "@/features/canvas/controls/ConnectionSideRail";
 import {
   acceptsNodeInput,
@@ -48,7 +47,7 @@ const NodeLodFallback = memo(function NodeLodFallback({ nodeId, type, data, leve
       data-render-level={level}
     >
       <div className="flex h-[28px] shrink-0 items-center gap-1.5 px-2 text-xs font-medium text-foreground/85">
-        {definition ? getNodeTypeIcon(type) : <PictureOutlined className="size-4" />}
+        {getNodeTypeIcon(type)}
         <span className="min-w-0 truncate">{label}</span>
       </div>
       <div
@@ -58,7 +57,7 @@ const NodeLodFallback = memo(function NodeLodFallback({ nodeId, type, data, leve
           <Preview nodeId={nodeId} type={type} data={record} label={label} />
         ) : (
           <div className="flex h-full w-full items-center justify-center text-muted-foreground/70">
-            {definition ? getNodeTypeIcon(type) : <PictureOutlined className="size-6" />}
+            {getNodeTypeIcon(type)}
           </div>
         )}
         <LimeRing />

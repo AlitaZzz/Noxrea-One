@@ -17,7 +17,7 @@ export function TimelineSplitIcon({ className, style, ...props }: IconProps) {
       aria-hidden="true"
       {...props}
       className={className}
-      style={{ display: "inline-block", verticalAlign: "-0.125em", width: "1em", height: "1em", ...style }}
+      width="1em" height="1em" style={{ display: "inline-block", verticalAlign: "-0.125em", ...style }}
     >
       <g fill="currentColor" transform="translate(2.667 2.667)">
         <path d="M2.31771 0C3.23813 0.0000634775 3.98438 0.746231 3.98438 1.66667V9.45443C3.98438 10.3749 3.23813 11.121 2.31771 11.1211H0.666667C0.298477 11.1211 0 10.8226 0 10.4544C0.000144272 10.0864 0.298566 9.78776 0.666667 9.78776H2.31771C2.50175 9.7877 2.65104 9.63848 2.65104 9.45443V1.66667C2.65104 1.48261 2.50175 1.3334 2.31771 1.33333H0.666667C0.298477 1.33333 0 1.03486 0 0.666667C0 0.298477 0.298477 0 0.666667 0H2.31771Z" />
