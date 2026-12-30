@@ -617,6 +617,31 @@ describe("useFileAccessUrl", () => {
     expect(mocks.api).toHaveBeenCalledTimes(1);
   });
 
+  it("换源再换回：重新读取缓存，不复用旧源已解析的 state", async () => {
+    const expiresAt = Math.floor(Date.now() / 1000) + 3600;
+    mocks.api.mockResolvedValueOnce(signedBatch("https://signed/a1", expiresAt, expiresAt - 600));
+    const { result, rerender } = renderHook(
+      ({ value }: { value: string }) => useFileAccessUrl(value),
+      { initialProps: { value: KEY } },
+    );
+    await waitFor(() => expect(result.current.url).toBe("https://signed/a1"));
+
+    // 同一来源缓存被更新为 a2；随后换到未解析的中间源再换回
+    storeIfNewer(cacheKeyOf(currentScope(), { key: KEY }), 1_000_000, {
+      url: "https://signed/a2",
+      delivery: "signed",
+      expiresAt,
+      refreshAt: expiresAt - 600,
+    });
+    hangUntilSessionChange();
+    rerender({ value: OTHER_KEY });
+    await act(async () => { await settleMicrotasks(); });
+    expect(result.current.url).toBeUndefined();
+
+    rerender({ value: KEY });
+    expect(result.current.url).toBe("https://signed/a2");
+  });
+
   it("缓存命中挂载：账号切换立即释放冻结，不等待新描述返回", async () => {
     const expiresAt = Math.floor(Date.now() / 1000) + 3600;
     storeIfNewer(cacheKeyOf(currentScope(), { key: KEY }), 1, {

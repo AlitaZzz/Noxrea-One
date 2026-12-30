@@ -18,9 +18,8 @@ import {
 import { getNodeTypeIcon } from "@/features/canvas/registry/NodeDisplay";
 import LimeRing from "@/features/canvas/shared/LimeRing";
 
-
-import type { NodeRenderLevel } from "./render-model";
 import { NODE_PREVIEW_RENDERERS } from "./NodePreviews";
+import type { NodeRenderLevel } from "./render-model";
 
 interface Props {
   nodeId: string;
@@ -40,9 +39,14 @@ const NodeLodFallback = memo(function NodeLodFallback({ nodeId, type, data, leve
   const canOutput = acceptsNodeOutput(type);
   const previewKey = definition?.renderProfile.previewKey ?? null;
   const Preview = previewKey ? NODE_PREVIEW_RENDERERS[previewKey] : undefined;
+  const hasContent = definition ? definition.hasContent({ data: record }) : true;
+  const showPreview = level === "preview" && Boolean(Preview) && hasContent;
 
   return (
-    <div className="group relative flex h-full w-full flex-col node-tilt">
+    <div
+      className="group relative flex h-full w-full flex-col node-tilt"
+      data-render-level={level}
+    >
       <div className="flex h-[28px] shrink-0 items-center gap-1.5 px-2 text-xs font-medium text-foreground/85">
         {definition ? getNodeTypeIcon(type) : <PictureOutlined className="size-4" />}
         <span className="min-w-0 truncate">{label}</span>
@@ -50,7 +54,7 @@ const NodeLodFallback = memo(function NodeLodFallback({ nodeId, type, data, leve
       <div
         className="node-body node-surface relative flex-1 overflow-hidden rounded-lg"
       >
-        {level === "preview" && Preview ? (
+        {showPreview && Preview ? (
           <Preview nodeId={nodeId} type={type} data={record} label={label} />
         ) : (
           <div className="flex h-full w-full items-center justify-center text-muted-foreground/70">

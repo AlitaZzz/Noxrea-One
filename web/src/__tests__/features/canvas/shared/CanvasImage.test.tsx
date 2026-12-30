@@ -20,10 +20,26 @@ vi.mock("@/lib/use-file-access-url", async (importOriginal) => {
   // scriptedSigned=true 时按 signed 语义返回：访问地址带签名，与逻辑 URL 不同
   return {
     ...actual,
-    useFileAccessUrl: (value: string | null | undefined) =>
-      (globalThis as { __scriptedSigned?: boolean }).__scriptedSigned
-        ? { url: value ? `${value}?X-Amz-Signature=abc` : undefined, failed: false, refresh: async () => undefined, retrySigned: async () => null, reloadToken: 0 }
-        : mock.useFileAccessUrl(value),
+    useFileAccessUrl: (value: string | null | undefined) => {
+      const globals = globalThis as {
+        __scriptedSigned?: boolean;
+        __scriptedExpiresAt?: number;
+        __scriptedFailTier?: string;
+      };
+      return globals.__scriptedSigned
+        ? {
+            url: value ? `${value}?X-Amz-Signature=abc` : undefined,
+            expiresAt: globals.__scriptedExpiresAt,
+            failed:
+              typeof value === "string" &&
+              globals.__scriptedFailTier !== undefined &&
+              value.includes(globals.__scriptedFailTier),
+            refresh: async () => undefined,
+            retrySigned: async () => null,
+            reloadToken: 0,
+          }
+        : mock.useFileAccessUrl(value);
+    },
   };
 });
 
@@ -136,6 +152,15 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  const globals = globalThis as {
+    __scriptedSigned?: boolean;
+    __scriptedExpiresAt?: number;
+    __scriptedFailTier?: string;
+  };
+  delete globals.__scriptedSigned;
+  delete globals.__scriptedExpiresAt;
+  delete globals.__scriptedFailTier;
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -355,6 +380,73 @@ describe("CanvasImage", () => {
     expect(image.getAttribute("src")).toBe("/cached-remount.png");
   });
 
+  it("已就绪签名图片到期后主动失效，不继续显示过期地址", async () => {
+    vi.useFakeTimers();
+    try {
+      const base = 1_700_000_000_000;
+      vi.setSystemTime(base);
+      const globals = globalThis as { __scriptedSigned?: boolean; __scriptedExpiresAt?: number };
+      globals.__scriptedSigned = true;
+      globals.__scriptedExpiresAt = base / 1000 + 1;
+      const item = { nodeId: "near", src: "/ready-expiry.png", alt: "ready-expiry" };
+      render(<Scene items={[item]} />);
+      await flush();
+      await loaded(BrowserImage.instances[0]);
+      expect(screen.getByRole("img", { name: "ready-expiry" }).tagName).toBe("IMG");
+
+      await act(async () => {
+        vi.advanceTimersByTime(1500);
+        for (let i = 0; i < 10; i += 1) await Promise.resolve();
+      });
+      expect(screen.queryByRole("img", { name: "ready-expiry" })).toBeNull();
+      expect(screen.getByRole("group", { name: "ready-expiry" })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("无寿命缓存超过 TTL 后卸载清理不得续命，重挂走正常加载", async () => {
+    const base = 1_700_000_000_000;
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(base);
+    const item = { nodeId: "near", src: "/ttl-cache.png", alt: "ttl" };
+    const first = render(<Scene items={[item]} />);
+    await flush();
+    await loaded(BrowserImage.instances[0]);
+    expect(screen.getByRole("img", { name: "ttl" }).tagName).toBe("IMG");
+
+    // 超过 15 分钟 TTL 后卸载：清理只允许刷新仍新鲜的条目，不得复活过期条目
+    nowSpy.mockReturnValue(base + 16 * 60 * 1000);
+    first.unmount();
+    render(<Scene items={[item]} />);
+    await flush();
+    expect(screen.getByRole("img", { name: "ttl" }).tagName).toBe("SPAN");
+  });
+
+  it("托管签名 URL 过期后不因卸载清理刷新缓存时间戳而继续复用（非 S3 参数形态）", async () => {
+    const base = 1_700_000_000_000;
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(base);
+    const globals = globalThis as { __scriptedSigned?: boolean; __scriptedExpiresAt?: number };
+    globals.__scriptedSigned = true;
+    globals.__scriptedExpiresAt = base / 1000 + 120;
+    const item = {
+      nodeId: "near",
+      src: makeStorageKey("capability", ".png"),
+      alt: "capability",
+    };
+    const first = render(<Scene items={[item]} />);
+    await flush();
+    await loaded(BrowserImage.instances[0]);
+    expect(screen.getByRole("img", { name: "capability" }).tagName).toBe("IMG");
+    first.unmount();
+
+    // 卸载清理会重新 remember 该 URL；绝对过期时间不得被 savedAt 刷新延长
+    nowSpy.mockReturnValue(base + 70_000);
+    render(<Scene items={[item]} />);
+    await flush();
+    expect(screen.getByLabelText("capability").tagName).toBe("SPAN");
+    expect(screen.getByLabelText("capability").querySelector("img")).toBeNull();
+  });
+
 describe("CanvasImage LOD（specs/canvas/canvas-media-resolution-lod.md 规则 6）", () => {
   async function settled() {
     await act(async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); });
@@ -427,6 +519,54 @@ describe("CanvasImage LOD（specs/canvas/canvas-media-resolution-lod.md 规则 6
     await act(async () => calls[0].reject());
     expect(screen.getByRole("group", { name: "lod" })).toHaveAttribute("data-image-status", "failed");
     expect(screen.getByRole("button", { name: "media.retry" })).toBeInTheDocument();
+    scheduler.clear();
+  });
+
+  it("签名旧图过期后不再作为 stale 显示（外部签名 URL 也走访问元数据过期时间）", async () => {
+    const base = 1_700_000_000_000;
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(base);
+    const globals = globalThis as { __scriptedSigned?: boolean; __scriptedExpiresAt?: number };
+    globals.__scriptedSigned = true;
+    globals.__scriptedExpiresAt = base / 1000 + 120;
+    const { calls, scheduler } = controlledScheduler();
+    const items: Item[] = [{ nodeId: "near", src: LOD_KEY, alt: "lod" }];
+    const view = render(<LodScene scheduler={scheduler} nodes={WIDE_NODES} items={items} />);
+    await settled();
+    await act(async () => calls[0].resolve());
+    const low = `${LOD_URL}?w=64`;
+    expect(screen.getByRole("img", { name: "lod" }).getAttribute("src")).toBe(`${low}?X-Amz-Signature=abc`);
+
+    // 换档在途：旧图进入 stale；推进到过期前 60s 内后必须停止展示旧图
+    view.rerender(<LodScene scheduler={scheduler} nodes={WIDE_NODES} items={items} viewport={{ settledZoom: 1, dpr: 1, zoomingOut: false }} />);
+    await settled();
+    nowSpy.mockReturnValue(base + 70_000);
+    view.rerender(<LodScene scheduler={scheduler} nodes={WIDE_NODES} items={items} viewport={{ settledZoom: 1, dpr: 1, zoomingOut: false }} />);
+    await settled();
+    expect(screen.getByRole("img", { name: "lod" }).tagName).toBe("SPAN");
+    scheduler.clear();
+  });
+
+  it("新档位访问描述解析失败时保留上一档旧图，不显示失败遮罩", async () => {
+    const globals = globalThis as {
+      __scriptedSigned?: boolean;
+      __scriptedExpiresAt?: number;
+      __scriptedFailTier?: string;
+    };
+    globals.__scriptedSigned = true;
+    globals.__scriptedExpiresAt = Math.floor(Date.now() / 1000) + 3600;
+    globals.__scriptedFailTier = "w=640";
+    const { calls, scheduler } = controlledScheduler();
+    const items: Item[] = [{ nodeId: "near", src: LOD_KEY, alt: "lod" }];
+    const view = render(<LodScene scheduler={scheduler} nodes={WIDE_NODES} items={items} />);
+    await settled();
+    await act(async () => calls[0].resolve());
+    const low = `${LOD_URL}?w=64`;
+    expect(screen.getByRole("img", { name: "lod" }).getAttribute("src")).toBe(`${low}?X-Amz-Signature=abc`);
+
+    view.rerender(<LodScene scheduler={scheduler} nodes={WIDE_NODES} items={items} viewport={{ settledZoom: 1, dpr: 1, zoomingOut: false }} />);
+    await settled();
+    expect(screen.getByRole("img", { name: "lod" }).getAttribute("src")).toBe(`${low}?X-Amz-Signature=abc`);
+    expect(screen.queryByRole("button", { name: "media.retry" })).toBeNull();
     scheduler.clear();
   });
 

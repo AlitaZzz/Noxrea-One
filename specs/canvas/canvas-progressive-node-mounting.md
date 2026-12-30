@@ -24,7 +24,7 @@
 ### 新增（`web/src/features/canvas/rendering/`）
 
 - `render-types.ts`：`NodeRenderLevel = "full" | "preview" | "shell"`、强制原因、节点渲染成本样例、渲染快照与统计类型。
-- `render-model.ts`：纯函数渲染模型。输入视口、节点几何 / 成本、强制集、宽高比 / 缩放状态、边清单、上一帧保留集、预算与 governor 档位；输出每节点目标层级 / 优先级队列、边投影集、是否发生变化。无 React / store 依赖，可单测。
+- `render-model.ts`：纯函数渲染模型。输入视口、节点几何 / 成本、强制集、宽高比 / 缩放状态、边清单、上一帧保留集、预算与 governor 档位；输出每节点目标层级 / 几何排序元数据、边投影集、是否发生变化。无 React / store 依赖，可单测。
 - `render-controller.ts`：唯一渲染编排器。订阅 React Flow 视口、文档几何、手势状态、编辑 / 生成 / 面板宿主强制集与页面可见性；以 rAF 合并计算，驱动队列与 governor，写入外部渲染 store；不产生第二套手势或布局真相。
 - `render-store.ts`：外部 store（`useSyncExternalStore`）；按 `nodeId` 提供原子层级订阅，单独提供稳定边投影快照。节点组件只订阅自己的层级，视口变化未改变层级时不触发节点重渲染。
 - `render-governor.ts`：基于交互帧与挂载提交耗时的帧预算档位（四档，全部启用）；含自适应批大小与滞回升降档。
@@ -67,7 +67,7 @@
      - 分组节点：轻量容器（背景 / 标题 / 边框）即完整文档语义，无重型内容，定义 `preview = full` 且不作为 `shell` 降级对象（始终 `full`）。
    - `shell`：类型图标 + 标题 + 外轮廓 / 占位背景；不渲染内容 DOM 与媒体请求（无图片 / 海报请求）。用于视口外保留区之外或预算外的节点。
 
-1.3 强制 `full` 集（由 controller 从既有状态源计算，节点组件不自行判断）：当前选中节点（含多选成员）、拖拽 / 缩放中的节点、框选 hover / 连线起止节点、节点工具条或编辑面板（生成设置、文本检查器、媒体编辑、时间线编辑器等）宿主、`taskBinding` 非终态节点、视频 hover 预览目标、节点内容内焦点（输入 / 编辑）节点、最近一次交互目标（短保留窗口）。强制集同步挂载，不受预算与队列延迟，可突破软预算。
+1.3 强制 `full` 集（由 controller 从既有状态源计算，节点组件不自行判断）：当前选中节点（含多选成员）、拖拽 / 缩放中的节点、框选 hover / 连线起止节点、节点工具条或编辑面板（生成设置、文本检查器、媒体编辑、时间线编辑器等）宿主、`taskBinding` 非终态节点、视频 hover 预览目标、节点内容内焦点（输入 / 编辑）节点、最近一次交互目标（短保留窗口）。手势 / hover 类瞬时原因由运行态仓库 `forcedFullReasons` 按节点显式登记与释放（`dragging` / `resizing` / `connecting` / `connection-target` / `marquee-hover` / `video-hover` / `recent-interaction`），手势结束 / 指针移出窗口（`pointerout` 无 relatedTarget / 窗口 blur）/ 卸载时释放；同节点多原因独立计数，节点删除与运行态重置清理。强制集同步挂载，不受预算与队列延迟，可突破软预算。
 
 1.4 节点定义（[canvas-node-tool-registry.md](canvas-node-tool-registry.md)）声明 `renderProfile`：支持的层级、`preview` 渲染键 / 摘要配置、`fullWeight` / `previewWeight` 成本权重。渲染模块从节点注册表读取，不另建类型 switch 或策略表；节点注册表不导入渲染组件，`preview` 组件由静态 `NODE_PREVIEW_RENDERERS` 映射按渲染键绑定（测试校验定义与渲染映射齐全）。
 
@@ -75,32 +75,31 @@
 
 ### 2. 视口分区、预算与层级分配
 
-2.1 每个渲染评估帧（rAF 合并后）：以当前视口外扩 `upgradeMargin = 192px`（屏幕像素）作为升级 / 可见区，外扩 `retainMargin = 384px` 作为保留区；已处于非 `shell` 的节点离开视口但在保留区内维持当前层级，超出保留区才降回 `shell`。坐标换算按当前 zoom 转为世界坐标，节点几何取文档几何（位置 / 尺寸；已测量值优先，缺失用定义默认尺寸，不等待 DOM 测量）。
+2.1 每个渲染评估帧（rAF 合并后）：以当前视口外扩 `upgradeMargin = 192px`（屏幕像素）作为升级 / 可见区，外扩 `retainMargin = 384px` 作为保留区；节点几何索引按文档 nodes 引用与运行态实测表引用以 WeakMap 缓存（随文档释放），视口平移 / 缩放帧在渲染计划与边投影间共用，并为每个节点产出 distance / insideViewport / prevRank 元数据供升级与降级排序；离开升级区但仍在保留区内的节点最多降为 `preview`（不再保持 `full`，受 `previewBudget` 约束，概览态同样最多 `preview`），超出保留区才降回 `shell`。坐标换算按当前 zoom 转为世界坐标，节点几何取文档几何（位置 / 尺寸；已测量值优先，缺失用定义默认尺寸，不等待 DOM 测量）。
 
 2.2 缩放概览带滞回：进入概览（zoom < 0.23）后视口内非强制节点只分配 `preview`（强制集仍 `full`）；退出概览（zoom > 0.27）后按预算升级 `full`；带内维持上一次概览状态。概览状态下不发起非强制 `full` 升级。
 
-2.3 内容预算使用成本单位（`fullWeight` / `previewWeight` 来自节点定义，初值需实测校准）。每个 governor 档位提供两个预算：`previewBudget` 与 `fullBudget`；初始值（balanced）：preview 420 单位、full 720 单位；pressure / conservative / high 按规则 4 系数或表给出。强制节点不计入预算。预算约束的是同时挂载的预览内容与完整内容总量，不限制 wrapper 数。
+2.3 内容预算使用成本单位（`fullWeight` / `previewWeight` 来自节点定义，2026-12-30 已按实测校准，取值见规则 4.1）。每个 governor 档位提供两个预算：`previewBudget` 与 `fullBudget`；初始值（balanced）：preview 420 单位、full 720 单位；pressure / conservative / high 按规则 4 系数或表给出。强制节点不计入预算。预算约束的是同时挂载的预览内容与完整内容总量，不限制 wrapper 数。
 
-2.4 分配顺序（纯函数，结果确定可测）：
+2.4 分配顺序（纯函数，结果确定可测；计划为全部节点输出 `meta`（distance / insideViewport / prevRank），控制器升级与降级队列使用同一排序依据）：
    1. 强制集 → `full`（同步，无预算限制）。
-   2. 保留区内非强制节点：先分配 `preview`，优先级为「视口内优先于边距内」「距视口中心近优先」「最近交互 / 保留层级优先」；超过 `previewBudget` 的候选保持 `shell`。
-   3. 已获得 `preview` 且位于升级区（视口 + upgradeMargin）且不处于概览状态的节点，按同一优先级占用 `fullBudget` 升级为 `full`；超出 `fullBudget` 的保持 `preview`。
-   4. 视口外但保留区内的节点只允许 `preview`（不升级 `full`），作为平移方向的预热；远离视口的节点不挂载任何内容（`shell`），不做全图后台挂载。
-   5. 预算 / 档位变化或视口移动导致分配变化时只改变真正变化的节点层级；保持层级节点不写 store。
+   2. 升级区（视口 + upgradeMargin）非强制节点按「视口内优先于边距内 → 距视口中心近优先 → 最近交互 / 保留层级优先」排序；非概览态先按 `fullBudget` 分配 `full`（不占用 `previewBudget`），未获 `full` 且支持 preview 的节点按 `previewBudget` 分配 `preview`，其余保持 `shell`；概览态不分配 `full`，只在 `previewBudget` 内分配 `preview`。
+   3. 视口外但保留区内的节点只允许 `preview`（不保持 / 不升级 `full`），按距离占用剩余 `previewBudget`，作为平移方向的预热；远离视口的节点不挂载任何内容（`shell`），不做全图后台挂载。
+   4. 预算 / 档位变化或视口移动导致分配变化时只改变真正变化的节点层级；保持层级节点不写 store。
 
 2.5 分帧预览先行：节点首次进入升级区时先以 `preview` 挂载（受 preview 预算），不得直接同步挂载大量 `full`。初始打开画布：强制集与视口内可容纳于 preview 预算的节点在首帧提交 `preview` / `full`（强制集），其余 `full` 升级进入 rAF 队列；节点层级到达目标前展示已挂载的较低层级（`shell` / `preview`），不出现空白 wrapper。视口快速平移 / 缩放时新进入升级区的节点同样先分配 `preview`。
 
 ### 3. 渐进调度与手势
 
-3.1 单一调度器：`render-controller` 每帧最多执行一个挂载批次；批次内容 = 规则 2.4 队列中优先级最高的预览 / 完整升级项（按成本权重装填至档位 `batchUnits` 或帧时间片 `sliceMs` 先到者）。低优先级 `full` 升级可跨多帧完成。所有层级变更一次性提交到 render-store，节点按 id 收到通知；不得每节点独立定时器 / rAF。
+3.1 单一调度器：`render-controller` 每帧最多执行一个任务；有待评估的视口 / 文档 / 运行态变化时先重算计划（`evaluate`），否则执行一个挂载批次；批次内容 = 规则 2.4 队列中优先级最高的预览 / 完整升级项（按成本权重装填至档位 `batchUnits` 或帧时间片 `sliceMs` 先到者）。文档变化时在通知边界同步为新节点写入计划初始层级（视口内预算内 full、超预算 preview、离屏 shell；手势期非强制新节点先落 shell 交由队列），避免批量 / 离屏新节点先全量挂载 full；强制集只包含当前文档仍存在的节点，并在订阅 / 焦点回调中同步落 full，不等 rAF（页面隐藏也生效）；首帧 prime 在页面隐藏时 preview 预算为 0；降级（full→preview / →shell）作为最低优先级项进入同一队列，使用全节点几何元数据排序并受批预算约束，不抢占新视口 preview，且计入批成本采样；governor 窗口从首个样本起算，样本间隔超过窗口时长先收口旧窗口并打断良好窗口连续性（同一批最多收口 / 改档一次），队列排空时收敛窗口，避免空闲 / 手势阻塞时长污染窗口与升档饥饿；手势预览计划（`gesturePreviewOnly`）中已 full 节点保持 full 且不占 previewBudget。低优先级 `full` 升级可跨多帧完成。所有层级变更一次性提交到 render-store，节点按 id 收到通知；不得每节点独立定时器 / rAF。
 
-3.2 手势期（拖拽节点、框选、缩放 session、批量连线 / 连线拖拽、整理动画等既有交互状态）：暂停 `full` 升级与保留区预热；强制集变化同步 `full`；手势中视口进入升级区的新节点允许在当前帧剩余预算内挂载 `preview`（预算不足保持 `shell`，不得挤占手势帧），不做其他非强制层级提升。手势结束（状态机回到 idle）后立即恢复队列：先补齐视口内 `preview`，再按预算升级 `full`。
+3.2 手势期（拖拽节点、框选、缩放 session、批量连线 / 连线拖拽、整理动画等既有交互状态）：暂停 `full` 升级与保留区预热（计划关闭保留区 preview 分配）；强制集变化同步 `full`；手势中视口进入升级区的新节点允许在 preview 预算内挂载 `preview`（仍经同一 rAF 队列与批预算逐帧放行，预算不足保持 `shell`，不得挤占手势帧），不做其他非强制层级提升。整理动画开始 / 结束写入运行态仓库 `tidyAnimating` 并由订阅通知控制器重算；手势期间只消费手势预览计划生成的队列，已排队的非手势（含保留区预热）队列不得继续挂载。手势结束（状态机回到 idle）后立即恢复队列：先补齐视口内 `preview`，再按预算升级 `full`。
 
 3.3 视口连续变化：以 rAF 合并，基于最新视口重算队列；已离开升级区 / 保留区的候选从队列移除；不在旧位置预取。离开保留区的节点降回 `shell` 作为低优先级任务，与升级任务共同受帧预算约束，且不得挤占强制集或新视口 preview。
 
 3.4 页面隐藏（`document.hidden`）暂停非强制批次；重新可见后以当前视口重建队列并恢复。`prefers-reduced-motion` 不影响内容层级，仅沿用既有动效降级。
 
-3.5 自适应：每批记录 rAF 提交到下一帧的实测耗时；超过 `sliceMs` 时批成本上限减半（不低于 1 个最轻节点），低于半预算时逐步回升至档位上限；连续多帧无剩余任务不调度。
+3.5 自适应：每批记录 `applyRenderLevels` 后微任务读取的实测提交耗时（含同步 React 渲染 / 挂载）；超过 `sliceMs` 时批成本上限减半（不低于 1 个最轻节点），低于半预算时逐步回升至档位上限；连续多帧无剩余任务不调度。同一节点每批最多提升一级（先 preview，下一批才允许 full），队列中 preview 项先于 full 项处理。
 
 ### 4. 帧预算 governor
 
@@ -108,22 +107,22 @@
 
    | 档位 | sliceMs | batchUnits | previewBudget | fullBudget | 初始场景 |
    | --- | --- | --- | --- | --- | --- |
-   | pressure | 1 | 2 | 210 | 280 | 持续慢帧 / 页面隐藏恢复后仍卡顿 |
-   | conservative | 1.5 | 4 | 280 | 420 | 低端 / 慢帧偏高 |
-   | balanced | 2 | 6 | 420 | 720 | 默认初始档 |
-   | high | 3 | 8 | 560 | 960 | 连续良好且任务积压（预算升档不超前于实测） |
+   | pressure | 4 | 2 | 210 | 280 | 持续慢帧 / 页面隐藏恢复后仍卡顿 |
+   | conservative | 6 | 4 | 280 | 420 | 低端 / 慢帧偏高 |
+   | balanced | 10 | 6 | 420 | 720 | 默认初始档 |
+   | high | 14 | 8 | 560 | 960 | 连续良好且任务积压（预算升档不超前于实测） |
 
-   预算数值为成本单位初值；权重初值示例：文本 full 1 / preview 0.5、图片 2 / 1、视频 3 / 1、音频 2 / 0.5、时间线 4 / 1、导演台 2 / 1、分组 1 / 不适用。数值与权重必须经实测校准并记录在 Spec 状态，但档位机制、预算类别与调度路径不改。
+   预算数值为成本单位；2026-12-30 按开发环境实测校准后的权重：文本 full 6 / preview 1、图片 2 / 1、视频 2 / 1、音频 2 / 0.5、导演台 1 / 0.5、时间线 1 / 0.5、分组 1 / 不适用（1 单位约 1.5ms 主线程提交成本；sliceMs 为对应档位的批量成本目标）。数值与权重必须经实测校准并记录在 Spec 状态，但档位机制、预算类别与调度路径不改。
 
-4.2 采样交互期间的帧（手势、视口变化、挂载批次）与挂载提交耗时；以滚动窗口（近 30 帧或 2s）统计超过 12ms 的帧比例与超过 33ms 的慢帧比例，采用滞回阈值与最短驻留（降档立即并至少驻留 2s；升档需连续两个窗口良好且完成当前队列后，避免升降抖动）。设备 `deviceMemory` / `hardwareConcurrency` 仅用于初始档上限（低端 / 2 线程初始封顶 conservative），之后完全由实测帧决定。
+4.2 采样挂载批次的实测提交耗时（`applyRenderLevels` 后的微任务读取，包含同步 React 渲染 / 挂载）；以滚动窗口（近 30 批或 2s）统计超过 12ms 的帧比例与超过 33ms 的慢帧比例，采用滞回阈值与最短驻留（降档立即并至少驻留 2s；升档需连续两个窗口良好且完成当前队列后，避免升降抖动）。设备 `deviceMemory` / `hardwareConcurrency` 仅用于初始档上限（低端 / 2 线程初始封顶 conservative），之后完全由实测帧决定。
 
-4.3 档位变化只重算预算与批大小，不清空已有内容层级（除非新预算低于当前分配，则按规则 2.4 逐步降级低优先级节点）；强制集永不被降级。
+4.3 档位变化只重算预算与批大小，并立即重新评估分配（新预算低于当前分配时按规则 2.4 降级低优先级节点），不清空已有内容层级；强制集永不被降级。初始档位不设 2s 驻留门槛（首个窗口可立即降档），之后档位变化至少驻留 2s。
 
 ### 5. 连线渲染投影
 
 5.1 React Flow 的 `edges` prop 改为渲染 store 提供的稳定投影数组：文档 store 的全量边仍是唯一数据源（保存、撤销、复制、生成、校验、边操作均读文档）。投影只决定 React Flow 挂载哪些边视觉与命中。
 
-5.2 投影条件：边的屏幕包围盒与视口 + `edgeMargin`（初值 128px）相交，或边任一端点属于强制集 / 当前选中 / 正在连接；按「视口内边优先、靠近视口中心优先、选中 / hover 优先」排序装入 `edgeBudget`（初值 5000 条等权边；超过预算时丢弃最远且无视口交集的边）。`edgeMargin` 与预算为可校准常量，不设「≤ N 条全量、> N 才启用」阈值，所有画布走同一投影路径。
+5.2 投影条件：边的屏幕包围盒与视口 + `edgeMargin`（初值 128px）相交，或边任一端点属于强制集 / 当前选中 / 正在连接；排序优先级为「选中 / hover 边 → 端点强制边 → 与视口相交边 → 仅与边距相交边」，同级按距视口中心由近到远，装入 `edgeBudget`（初值 5000 条等权边；超过预算时丢弃最远且无视口交集的边）。`edgeMargin` 与预算为可校准常量，不设「≤ N 条全量、> N 才启用」阈值，所有画布走同一投影路径。
 
 5.3 边投影变化仅在候选集合 / 优先级结果变化时发布新快照；视口逐帧平移但集合未变时保持同一数组引用，避免 `CanvasSurface` 与 React Flow 边层无意义重渲染 / 重算。计算不得进入 React 组件 state 或依赖每帧 setState。
 
@@ -169,7 +168,7 @@
 ## 验收标准
 
 1. 所有画布（从 5 节点到 1000+ 节点）均使用同一路径，无节点数启用阈值或回退全量分支；小画布首屏可见节点仍完整显示，无持续闪烁或额外后台调度。
-2. 初始打开：强制集首帧 `full`；视口内非强制节点首帧 `preview`（预算内）；`full` 在后续 rAF 分批升级；视口外保留区最多 `preview`，远离视口始终 `shell` 且无媒体请求；不存在一次性挂载全部内容的长任务。
+2. 初始打开：强制集首帧 `full`；视口内非强制节点首帧 `preview`（与保留区共用同一 `previewBudget`，超出预算落 `shell`）；`full` 在后续 rAF 分批升级；视口外保留区最多 `preview`，远离视口始终 `shell` 且无媒体请求；不存在一次性挂载全部内容的长任务。
 3. 手势期间（拖拽 / 框选 / 缩放 / 连线）不发起 `full` 升级与保留区预热；手势结束恢复队列；离开保留区的节点降级，重新进入先 `preview` 后按预算 `full`。
 4. 预算 / 档位按规则 2、4 生效：强制集不受裁剪；预算按节点权重计算；governor 在模拟慢帧下立即降档、稳定良好后升档并遵守驻留；档位变化不丢强制态、不触发布局位移。
 5. 节点类型渲染：`preview` / `shell` 不挂载 `<video>`、`<audio>`、Tiptap、时间线编辑 / 媒体会话、音频解码；图片预览复用现有分辨率 LOD 与加载调度器；生成中 / 上传中 / 编辑中 / 选中 / hover 节点保持正确内容与交互；各类型 preview 内容符合规则 1.2。
@@ -190,11 +189,22 @@
 ## 当前状态
 
 - 2026-12-29 用户确认方案（状态「已确认」）。已按确认版本完成首版实现（工作区改动，**尚未提交**；未做真实性能校准，状态保持「已确认」）：
-  - 渲染模型：`rendering/render-model.ts`（三级内容 LOD、强制集不占预算、视口升级区 192px / 保留区 384px、概览缩放滞回 0.23/0.27、按节点定义成本权重的 preview/full 预算、距离排序候选、视口尺寸未就绪时全量 full 保护、进度优先级队列；连线按视口 + 128px 边距 / 端点强制 / 选中优先 / 5000 预算投影并保持原数组顺序）。
+  - 渲染模型：`rendering/render-model.ts`（三级内容 LOD、强制集不占预算、视口升级区 192px / 保留区 384px、概览缩放滞回 0.23/0.27、按节点定义成本权重的 preview/full 预算、距离排序候选、视口尺寸未就绪时全量 full 保护、几何排序元数据与渐进队列；连线按视口 + 128px 边距 / 端点强制 / 选中优先 / 5000 预算投影并保持原数组顺序）。
   - 渲染 store / 控制器：`rendering/render-store.ts`（启用后按 nodeId 订阅层级，未启用恒 full；边投影稳定快照引用）；`rendering/use-canvas-rendering.ts`（CanvasSurface 内 rAF 合并订阅 React Flow 视口 / 文档 store / focusin-focusout / resize，首帧同步 prime：强制集 full + 其余可见先 preview / 邻域 shell，随后按 rAF 批预算渐进升级；手势期间暂停非强制升级；四档 governor 初值 + 实测批耗时升降档；强制集 = 选中 / 节点 UI 编辑宿主 / 生成中任务 / 焦点所在节点 / 组等轻量节点）。参数（权重已写入节点定义、预算 280/420/720 等、边距、阈值）为初始值，尚未做性能阈值校准。
   - 节点内容渲染：`nodes/CanvasNodeTypes.tsx` 以 `useNodeRenderLevel` 门控每个节点组件；full 渲染现有节点组件，preview / shell 渲染 `rendering/NodeLodFallback.tsx` 轻量外壳（标题 / 类型图标 / 连接轨道 / LimeRing）。preview 内容由 `rendering/NodePreviews.tsx` 的静态 `NODE_PREVIEW_RENDERERS` 映射按节点定义 `renderProfile.previewKey` 绑定（文本摘要、图片 CanvasImage 低档 LOD、视频仅海报 CanvasImage、音频摘要、时间线摘要、导演台摘要）；非 full 不挂载 video/audio 元素、Tiptap、波形、时间线媒体会话或节点专属 hooks。`CanvasImage` 的 nodeId + 逻辑 src 最近已就绪 URL LRU 缓存保证 full↔preview / shell→preview 重挂先显示旧图，不闪骨架；shell 不发起媒体请求。分组等 `previewKey: null` 且不支持 shell 的节点始终 full。
   - CanvasSurface 将 React Flow `edges` 接入投影快照，`nodes` 保持文档全量（不裁剪、不使用 onlyRenderVisibleElements）；节点仍由 `memoCanvasNode` 包裹，层级订阅在节点内容叶层。控制器在 `document.hidden`、拖拽 / 框选 / 连线、缩放会话、整理动画期间暂停非强制层级升级与队列，恢复后重新评估；已删除未使用的 preview 队列分支与冗余投影订阅。轨道宽度与关联边高亮经合并订阅 hook 仅按原语变化重渲染，避免选区订阅退化为整表订阅。
   - 测试：新增 `web/src/__tests__/features/canvas/rendering/render-model.test.ts`（10 例：预算 / 权重 / 保留区 / 强制集 / 概览滞回 / 边投影 / store 通知）；最终 web 全量 Vitest 421 文件 / 4295 用例通过，typecheck 与变更文件 ESLint 通过；真实浏览器仅完成 170 节点既有画布加载 sanity 检查（节点 normal 渲染、无当前运行时报错），尚未运行真实画布性能 A/B 与逐控件视觉走查，帧耗时 / 预算权重仍为初值待校准。
   - 2026-12-29 复查清理：首帧视口尺寸未就绪时全部 full（修复首帧误 preview 闪壳）；控制器未评估的新节点默认 full（避免新建瞬间闪外壳）；评估时清理已删除节点层级；强制集补充 Agent 幻影蒙层宿主；焦点节点定位限定 `.react-flow__node[data-id]`；删除 `NodeLodFallback` 不可达的图片/视频 preview 分支及未使用渲染 store 导出。
   - 2026-12-29 缩放闪烁修复与预览语义收口：根因是 full↔preview 换外壳卸载重挂 CanvasImage，以及 shell→preview 重挂时 `useCanvasImage` 本地 loaded 状态丢失；`CanvasImage.tsx` 增加按 nodeId + 逻辑 src 的最近已就绪 URL 有界缓存（500 条 LRU），重挂先显示旧图再由 LOD 换档；图片 / 视频 preview 改为 `NodePreviews` 真正的静态轻量渲染（视频仅海报、不创建 video 元素），删除媒体 preview 保留完整组件的特殊门控；强制集补充运行态上传占位 / 失败节点（与生成中同样始终 full）。真实浏览器在既有 170 节点画布（拦截保存 / 本地记录写入避免改数据）从 0.15→0.61→0.15 连续缩放 20 步：可见视口内 pending 骨架始终为 0，缩放前已就绪的 37 个图片/视频海报重挂后全部直接显示旧图；仅 5 个此前从未加载且位于视口外的边缘节点保持 pending（不在可见视口内）。2026-12-29 运行态分离后再次在既有 172 节点画布加载、选中节点、工具条「信息」打开检查器、刷新后「已保存」，无当前运行时报错；最终 web 全量 Vitest 421 文件 / 4297 用例通过（4 workers 串行任务内执行）、typecheck、ESLint 通过。
+  - 2026-12-30 复审修复：首帧宽高未就绪时以实时视口 + 窗口尺寸做保守预览计划（不再首帧全量 full）；preview 升级进入统一 rAF 队列按成本分批；governor 改为采样相邻 rAF 帧间隔的滚动窗口（30 帧 / 2s、慢帧比例、2s 驻留、队列清空后升档）并限制低端设备初始档；保留区节点计入 preview/full 预算且概览态最多 preview；升级排序加入视口内优先 / 保留层级优先；边投影排序加入视口相交层级；未评估节点按 shell 参与计划、渲染 store 清理与通知修正；`CanvasImage` 缓存增加 15 分钟 TTL、访问失败不再被缓存旧图掩盖、同实例切回旧 src 复用缓存；`NodeLodFallback` 无内容节点回退图标、导演台输入轨修正；`projectFlowNodes` 按引用 + 运行态缓存投影对象；补充 render-model 回归测试。
   - 2026-12-30 预览走查（既有 77 节点画布，拦截保存）：10% 概览缩放时 11 个分组完整渲染、63 个图片 / 视频节点为静态 preview（均有已就绪图片，0 个 `<video>` / `<audio>` 元素）、3 个音频节点无媒体元素，0 pending / 0 failed；缩放至 50% 后视口内 20 个媒体节点升级 full、其余 46 个降为 shell，仍 0 pending / 0 failed；适应屏幕回到 10% 概览采样期间 pending 始终为 0 并稳定恢复 63 个 preview；全程无当前运行时报错。真实性能指标校准（验收 8）与拖拽 / 框选 / 文本 / 时间线 / 生成回填 / 连线增删等专项浏览器走查未在本次预览覆盖；按用户 2026-12-30 指示状态改为已实现（代码仍在工作区未提交）。
+  - 2026-12-30 根因改造与性能校准：强制 full 来源改为运行态仓库 `forcedFullReasons` 显式登记表（手势 / hover 原因由拖拽、缩放、连线、连线目标、框选、渲染控制器 hover / 最近交互登记与卸载释放，节点删除 / 重置清理），控制器强制集合并该表；新增 `scripts/perf/canvas-render-benchmark.mjs` 可复现基准（临时项目 + 合成文档 + Chrome CDP，采集 rAF / longtask / 层级计数 / 强制全量挂载耗时）；开发环境 24 节点实测（2026-12-30）：全量挂载（扣选择基线约 57ms）文本约 9.8ms/节点、图片 3.4、视频 2.5、音频 2.9、导演台 1.6、时间线 1.2，preview 重挂文本 / 图片约 2ms、视频约 1.2ms、其余约 0.3–0.5ms；据此校准权重为文本 6/1、图片 2/1、视频 2/1、音频 2/0.5、导演台 1/0.5、时间线 1/0.5，档位 sliceMs 4/6/10/14；修复 governor 原按相邻 rAF 间隔（60Hz 恒 16.7ms 必误判 >12ms）与未使用的 sliceMs，改为微任务读取批次实际提交成本，按 sliceMs 自适应减半 / 回升批上限，并按 12ms / 33ms 滚动窗口驱动档位；校准后复测 24 节点全量升级全部保持 p95 16.8ms、升级期间无慢帧，600 节点概览首屏 562 preview / 38 shell、p95 16.8ms（首屏长任务来自 wrapper 与预览同步挂载）；基准脚本仅开发环境使用，未在生产构建复测。
+  - 2026-12-30 复审根因修复：修复新加入节点在控制器中以未评估默认 full 绕过队列（evaluate 的 shell 落位与 pump 的当前层级均改按 `getStoredNodeRenderLevel ?? shell`）；同一节点每批最多提升一级且 preview 项先于 full 项排序，修复 preview 与 full 同批覆盖直接挂 full；保留区不再保持 / 升级 full，统一降为 preview（受预算约束）且升级排序改为视口内 → 距离 → 保留层级；手势期间允许新进入升级区的 shell 节点在 preview 预算内挂载 preview（不做 full 升级）；视频 hover 增加 pointerout（无 relatedTarget）/ 窗口 blur 释放；`resetRenderStore` 卸载清理不再通知订阅者，避免卸载期重渲染再次 prime 的更新循环；新增 controller 渐进升级 / shell / 手势 preview 与 retain 回归测试。
+  - 2026-12-30 二次复审修复：档位变化后立即 `scheduleEvaluate` 重算预算分配，初始档位取消 2s 降档驻留门槛；概览态保留区未评估节点也按 preview 预算预热；pump 对同批已变更节点的第二层级项改为延后而非截断整批；手势期 preview 改走同一 rAF 队列 + 批预算逐帧放行（不再在 evaluate 同步批量挂载）；pointermove 视频 hover 查询改为随文档节点表同步的 Map；新增 tier/保留区/手势队列回归覆盖。
+  - 2026-12-30 三次复审根因修复：统一帧调度（evaluate 优先于 pump，消除旧队列先挂载再被新视口降级的无效挂载）；未评估新节点按实际默认 full 处理（视口内不再 full→preview→full 闪动，视口外仍立即落 shell）；手势计划关闭保留区 preview 分配；优先级项携带 `insideViewport` / `prevRank` 并用于控制器排序；手势期间同步更新概览滞回状态；`useNodeRenderLevel` 订阅回调稳定化。
+  - 2026-12-30 四次复审根因修复：文档变化订阅同步为新节点写入计划初始层级（批量 / 离屏节点不再先全量挂载 full）；降级改为最低优先级队列项经 pump 受批预算与成本采样，不再在 evaluate 同步批量降级；首帧 prime 改为单一 preview 预算计划（不再把 target-full 节点无预算转 preview）；节点几何索引按 nodes 引用 + 实测表引用缓存并在计划 / 边投影间共享。
+  - 2026-12-30 五次复审根因修复：governor 窗口从首个样本起算并在队列排空时收敛（修复空闲时长污染与升档饥饿）；手势期新节点同步种子只落 shell（非强制），preview 仍经手势队列按批预算挂载；渲染计划为全部节点输出几何元数据，降级队列获得真实距离 / 视口元数据排序；强制集变化在 store / runtime / focus 订阅中同步落 full；移除不可达的 dragSession 历史来源分支；`CanvasImage` 已就绪缓存命中移到 MRU；签名 URL 按解析出的绝对过期时间判定（清理不延长签名寿命），非签名 URL 卸载 / 换结果时刷新 TTL；失败回退按逻辑 displayUrl 判定档位切换，同档位重签失败不掩盖失败态。
+  - 2026-12-30 六次复审根因修复：隐藏标签页 prime 使用零 preview 预算；governor 对超时样本间隙先收口旧窗口；手势预览计划排除已 full 节点的 previewBudget 占用；几何缓存改 WeakMap 避免持有已离开文档；强制集过滤为仍存在的节点并按缺失 id 种子。
+  - 2026-12-30 七次复审根因修复：governor 改档驻留锚定真实收口时刻，空闲间隙收口后新样本另起窗口（同一批最多改档一次并打断良好窗口连续性）；整理动画状态迁入运行态仓库 `tidyAnimating` 触发控制器重算，手势期间仅允许消费手势计划队列；上传预览 `previewSize` 同时覆盖投影 `measured`，预览期 dimensions 不写运行态 measured；`CanvasImage` 已就绪缓存与 stale 改用访问描述 `expiresAt` 绝对过期（覆盖非 S3 签名 URL，清理不延长寿命，到期主动清除 stale）。
+  - 2026-12-30 八次复审根因修复：视频 hover 强制在节点删除 / 撤销恢复后重新登记（本地 hover 镜像不再仅凭 id 相等跳过，文档订阅在节点恢复时补登）；`CanvasImage` 清理缓存仅在条目仍匹配时刷新，读取不再在渲染期重排 / 删除缓存。
+  - 2026-12-30 九次复审根因修复：渲染几何缓存同时读取运行态上传 `previewSize`（与 React Flow 投影 / 视口裁剪 / 边投影同口径）；`CanvasImage` 新档位访问描述解析失败时保留上一档旧图，不进入失败态；账号切换整棵图片子树重挂（覆盖非托管 URL）；`replaceRenderLevels` 恢复仅通知真正变化的节点。

@@ -25,6 +25,8 @@ export interface FileAccessUrlState {
   /** 可用的最终媒体地址；解析中/失败时为 undefined */
   url: string | undefined;
   delivery?: FileDelivery;
+  /** signed 地址的绝对过期时间（Unix 秒，来自访问描述）；其他形态无寿命 */
+  expiresAt?: number;
   /** 描述请求失败（网络 / 404 / 503 等），由调用方展示失败态 */
   failed: boolean;
   /** 跳过缓存重新描述；媒体元素 403/404 时调用一次（规则 3.6） */
@@ -154,6 +156,8 @@ export function useFileAccessUrl(value: string | null | undefined): FileAccessUr
 
   // 源已切换：上一次 refresh 的强制刷新语义作废（React「依据 props 调整 state」写法）
   if (refreshRequest && refreshRequest.source !== value) setRefreshRequest(null);
+  // 源已切换：丢弃上一源的展示结果，避免换回旧源时复用已过期 / 被新描述替代的 state
+  if (state && state.source !== value) setState(null);
   const attempt = refreshRequest && refreshRequest.source === value ? refreshRequest.tick : 0;
 
   // 账号切换：丢弃展示结果并重新解析（内存缓存已由解析服务清空）。
@@ -282,16 +286,35 @@ export function useFileAccessUrl(value: string | null | undefined): FileAccessUr
         (next) => {
           if (cancelled) return;
           if (next.delivery !== "signed" || next.expiresAt === undefined) return;
+          const nextExpiresAt = next.expiresAt;
           // 服务端未推进寿命（时钟异常 / 中间层缓存）：不再循环刷新，交给元素失败路径
-          if (next.expiresAt <= attemptedExpiresAt) return;
+          if (nextExpiresAt <= attemptedExpiresAt) return;
           proactiveRef.current = {
             source,
             url: next.url,
-            expiresAt: next.expiresAt,
+            expiresAt: nextExpiresAt,
             ...(next.refreshAt !== undefined ? { refreshAt: next.refreshAt } : {}),
           };
+          // 当前展示地址已实际过期：主动刷新拿到的新地址直接替换展示态，
+          // 让已挂载媒体（如到期失效进入失败态的 CanvasImage）自动恢复
+          if (attemptedExpiresAt * 1000 <= Date.now()) {
+            setState((current) => {
+              // 并发的手动 / 到期重描述可能已写入更晚寿命的地址：不得用旧响应回退
+              if (!current || current.source !== source) return current;
+              if (current.expiresAt !== undefined && current.expiresAt >= nextExpiresAt) {
+                return current;
+              }
+              return {
+                source,
+                url: next.url,
+                delivery: "signed",
+                expiresAt: nextExpiresAt,
+                refreshAt: next.refreshAt,
+              };
+            });
+          }
           timing = {
-            expiresAt: next.expiresAt,
+            expiresAt: nextExpiresAt,
             ...(next.refreshAt !== undefined ? { refreshAt: next.refreshAt } : {}),
           };
           attempts = 0;
@@ -393,6 +416,9 @@ export function useFileAccessUrl(value: string | null | undefined): FileAccessUr
   return {
     url: currentAccess?.url,
     delivery: currentAccess?.delivery,
+    ...(currentAccess?.delivery === "signed" && currentAccess.expiresAt !== undefined
+      ? { expiresAt: currentAccess.expiresAt }
+      : {}),
     failed: failedAttempt?.source === value && failedAttempt.attempt === attempt,
     refresh,
     retrySigned,

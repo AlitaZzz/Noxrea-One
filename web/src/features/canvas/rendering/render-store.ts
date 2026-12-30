@@ -2,7 +2,7 @@
  * 节点内容层级与边投影外部 store（按 nodeId 订阅，不触发 CanvasSurface 重渲染）。
  */
 import type { Edge } from "@xyflow/react";
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 
 import type { NodeRenderLevel } from "./render-model";
 
@@ -23,8 +23,21 @@ export function setRenderControllerActive(active: boolean): void {
 
 export function getNodeRenderLevel(nodeId: string): NodeRenderLevel {
   if (!controllerActive) return "full";
-  // 新加入、尚未被控制器评估的节点先按 full 渲染，避免创建瞬间闪外壳
+  // 未评估节点（控制器尚未 prime / 同步 seed）按 full 渲染；控制器订阅会在文档变化时
+  // 同步为新节点写入计划层级，避免批量 / 离屏新节点先全量挂载再降级
   return levels.get(nodeId) ?? "full";
+}
+
+export function hasNodeRenderLevel(nodeId: string): boolean {
+  return controllerActive && levels.has(nodeId);
+}
+
+/** 同步写入新节点初始层级（新节点尚未挂载订阅者，无需通知） */
+export function seedRenderLevels(changes: ReadonlyMap<string, NodeRenderLevel>): void {
+  if (!controllerActive) return;
+  for (const [id, level] of changes) {
+    if (!levels.has(id)) levels.set(id, level);
+  }
 }
 
 function notifyNode(nodeId: string): void {
@@ -46,14 +59,20 @@ export function applyRenderLevels(changes: ReadonlyMap<string, NodeRenderLevel>)
 export function replaceRenderLevels(next: ReadonlyMap<string, NodeRenderLevel>): void {
   const changedIds = new Set<string>();
   for (const [id, level] of levels) {
-    if (!next.has(id) && level !== "shell") changedIds.add(id);
+    if (!next.has(id)) {
+      if (level !== "shell") changedIds.add(id);
+    } else if (next.get(id) !== level) {
+      changedIds.add(id);
+    }
+  }
+  for (const id of next.keys()) {
+    if (!levels.has(id)) changedIds.add(id);
   }
   levels.clear();
   for (const [id, level] of next) {
     levels.set(id, level);
   }
   for (const id of changedIds) notifyNode(id);
-  for (const id of next.keys()) notifyNode(id);
 }
 
 /** 清理已删除节点残留层级（卸载后的节点无需通知）。 */
@@ -63,14 +82,16 @@ export function pruneRenderLevels(keepIds: ReadonlySet<string>): void {
   }
 }
 
+/**
+ * 控制器卸载 / 测试重置：只清空状态，不通知订阅者。
+ * 卸载清理阶段通知正在卸载的订阅者会触发 React 重新渲染并再次进入 render 期
+ * prime，形成更新循环；节点组件本身也随画布一起卸载，无需层级通知。
+ */
 export function resetRenderStore(): void {
-  const ids = new Set([...levels.keys(), ...nodeListeners.keys()]);
   levels.clear();
   projectedEdges = [];
   hasProjection = false;
   controllerActive = false;
-  for (const id of ids) notifyNode(id);
-  for (const listener of edgeListeners) listener();
 }
 
 export function setProjectedEdges(next: Edge[]): void {
@@ -106,13 +127,13 @@ function subscribeNode(nodeId: string, listener: () => void): () => void {
   };
 }
 
+const getServerRenderLevel = () => "full" as const;
+
 /** 节点内容叶组件按 id 订阅自己的渲染层级；未启用控制器时恒为 full。 */
 export function useNodeRenderLevel(nodeId: string): NodeRenderLevel {
-  return useSyncExternalStore(
-    (listener) => subscribeNode(nodeId, listener),
-    () => getNodeRenderLevel(nodeId),
-    () => "full",
-  );
+  const subscribe = useCallback((listener: () => void) => subscribeNode(nodeId, listener), [nodeId]);
+  const getSnapshot = useCallback(() => getNodeRenderLevel(nodeId), [nodeId]);
+  return useSyncExternalStore(subscribe, getSnapshot, getServerRenderLevel);
 }
 
 function subscribeProjectedEdges(listener: () => void): () => void {

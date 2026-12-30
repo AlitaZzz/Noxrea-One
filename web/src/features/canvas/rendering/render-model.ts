@@ -7,6 +7,7 @@ import type { Edge } from "@xyflow/react";
 import { getNodeRenderProfile } from "@/features/canvas/registry/node-registry";
 import { buildNodeIndex, nodeAbsolutePosition } from "@/features/canvas/shared/group-bounds";
 import { measureNode } from "@/features/canvas/shared/node-size";
+import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
 import type { AnyNode } from "@/features/canvas/types";
 
 export type NodeRenderLevel = "full" | "preview" | "shell";
@@ -56,19 +57,22 @@ export interface RenderPlanInput {
   prevLevels?: ReadonlyMap<string, NodeRenderLevel>;
   overview: boolean;
   budget?: RenderBudget;
+  /** 手势期关闭保留区预热：保留区节点只落 shell（不能 shell 的类型保持 full） */
+  allowRetainPreview?: boolean;
+  /** 手势期预览分配：已 full 节点保持 full 且不占用 previewBudget，只给 shell→preview 分配 */
+  gesturePreviewOnly?: boolean;
 }
 
-export interface RenderPriorityItem {
-  id: string;
-  level: Exclude<NodeRenderLevel, "shell">;
-  cost: number;
+export interface RenderNodeMeta {
   distance: number;
+  insideViewport: boolean;
+  prevRank: number;
 }
 
 export interface RenderPlan {
   levels: Map<string, NodeRenderLevel>;
-  /** 待渐进升级项（非强制、距视口中心由近到远） */
-  priorities: RenderPriorityItem[];
+  /** 每个节点的几何排序元数据（升级 / 降级队列共用） */
+  meta: Map<string, RenderNodeMeta>;
 }
 
 export function nextOverviewState(previous: boolean, zoom: number): boolean {
@@ -77,12 +81,34 @@ export function nextOverviewState(previous: boolean, zoom: number): boolean {
   return previous;
 }
 
-export function computeNodeGeometries(nodes: readonly AnyNode[]): Map<string, NodeGeometry> {
+const geometryCacheByNodes = new WeakMap<
+  readonly AnyNode[],
+  {
+    measured: ReadonlyMap<string, { width: number; height: number }>;
+    uploads: ReadonlyMap<string, { uploading: boolean; previewSize?: { width: number; height: number } }>;
+    map: Map<string, NodeGeometry>;
+  }
+>();
+
+/**
+ * 节点几何索引按文档 nodes 引用 + 运行态实测表引用缓存：视口平移 / 缩放帧复用同一份
+ * 索引，避免每帧重建 buildNodeIndex 与逐节点读取 store；WeakMap 随 nodes 数组释放，
+ * 不长期持有已离开的画布文档。
+ */
+function getNodeGeometries(nodes: readonly AnyNode[]): Map<string, NodeGeometry> {
+  const runtime = useCanvasRuntimeStore.getState();
+  const measured = runtime.measuredByNodeId;
+  const uploads = runtime.uploadsByNodeId;
+  const cached = geometryCacheByNodes.get(nodes);
+  if (cached && cached.measured === measured && cached.uploads === uploads) return cached.map;
   const map = new Map<string, NodeGeometry>();
   const index = buildNodeIndex(nodes as AnyNode[]);
   for (const node of nodes) {
     const abs = nodeAbsolutePosition(node, index);
-    const size = measureNode(node);
+    const upload = uploads.get(node.id);
+    // 上传预览尺寸与 React Flow 投影同口径：预览期几何 / 边投影 / 视口裁剪均以预览尺寸为准
+    const previewSize = upload?.uploading ? upload.previewSize : undefined;
+    const size = previewSize ?? measureNode(node, measured);
     map.set(node.id, {
       id: node.id,
       type: node.type ?? "",
@@ -92,6 +118,7 @@ export function computeNodeGeometries(nodes: readonly AnyNode[]): Map<string, No
       height: size.height,
     });
   }
+  geometryCacheByNodes.set(nodes, { measured, uploads, map });
   return map;
 }
 
@@ -137,19 +164,24 @@ export function nodeLevelCost(type: string, level: Exclude<NodeRenderLevel, "she
 
 export function computeRenderPlan(input: RenderPlanInput): RenderPlan {
   const levels = new Map<string, NodeRenderLevel>();
-  const priorities: RenderPriorityItem[] = [];
+  const meta = new Map<string, RenderNodeMeta>();
   const { nodes, viewport, viewportWidth, viewportHeight, forcedIds, prevLevels, overview } = input;
   const budget = input.budget ?? DEFAULT_BUDGET;
 
   // 视口尺寸未就绪（首帧 / jsdom）时不降级：全部按完整内容渲染
   if (viewportWidth <= 0 || viewportHeight <= 0) {
     for (const node of nodes) levels.set(node.id, "full");
-    return { levels, priorities };
+    return { levels, meta };
   }
 
-  const geometries = computeNodeGeometries(nodes);
-  const upgrade: { geometry: NodeGeometry; rect: NodeScreenRect; distance: number }[] = [];
-  const retain: { geometry: NodeGeometry; rect: NodeScreenRect; distance: number }[] = [];
+  const geometries = getNodeGeometries(nodes);
+  const upgrade: {
+    geometry: NodeGeometry;
+    distance: number;
+    insideViewport: boolean;
+    prevRank: number;
+  }[] = [];
+  const retain: { geometry: NodeGeometry; distance: number }[] = [];
   let previewUnits = 0;
   let fullUnits = 0;
 
@@ -161,6 +193,11 @@ export function computeRenderPlan(input: RenderPlanInput): RenderPlan {
     const alwaysFull = Boolean(profile && profile.previewKey === null && !profile.supportsShell);
     const rect = screenRectOf(geometry, viewport);
     const distance = distanceToViewportCenter(rect, viewportWidth, viewportHeight);
+    const insideViewport = intersectsZone(rect, viewportWidth, viewportHeight, 0);
+    const prev = prevLevels?.get(node.id);
+    // 视口内优先、保留已有非 shell 层级优先，减少预算边界处反复卸载重挂
+    const prevRank = prev === "full" ? 0 : prev === "preview" ? 1 : 2;
+    meta.set(node.id, { distance, insideViewport, prevRank });
 
     if (forced || alwaysFull) {
       levels.set(node.id, "full");
@@ -171,13 +208,18 @@ export function computeRenderPlan(input: RenderPlanInput): RenderPlan {
       continue;
     }
     if (intersectsZone(rect, viewportWidth, viewportHeight, UPGRADE_MARGIN_PX)) {
-      upgrade.push({ geometry, rect, distance });
+      upgrade.push({ geometry, distance, insideViewport, prevRank });
     } else {
-      retain.push({ geometry, rect, distance });
+      retain.push({ geometry, distance });
     }
   }
-
-  upgrade.sort((a, b) => a.distance - b.distance || a.geometry.id.localeCompare(b.geometry.id));
+  upgrade.sort(
+    (a, b) =>
+      Number(b.insideViewport) - Number(a.insideViewport) ||
+      a.distance - b.distance ||
+      a.prevRank - b.prevRank ||
+      a.geometry.id.localeCompare(b.geometry.id),
+  );
   const previewWeight = (type: string) => nodeLevelCost(type, "preview");
   const fullWeight = (type: string) => nodeLevelCost(type, "full");
 
@@ -190,46 +232,41 @@ export function computeRenderPlan(input: RenderPlanInput): RenderPlan {
 
     const fullCost = fullWeight(geometry.type);
     const previewCost = previewWeight(geometry.type);
+    // 手势预览分配：已 full 节点保持 full 且不占 previewBudget，避免满屏 full 挤掉新 preview
+    if (input.gesturePreviewOnly && prev === "full") {
+      levels.set(geometry.id, "full");
+      continue;
+    }
     if (!overview && fullUnits + fullCost <= budget.fullBudget) {
       levels.set(geometry.id, "full");
       fullUnits += fullCost;
-      if (prev !== "full") {
-        priorities.push({ id: geometry.id, level: "full", cost: fullCost, distance: item.distance });
-      }
       continue;
     }
     if (supportsPreview && previewUnits + previewCost <= budget.previewBudget) {
       levels.set(geometry.id, "preview");
       previewUnits += previewCost;
-      if (prev !== "preview" && prev !== "full") {
-        priorities.push({ id: geometry.id, level: "preview", cost: previewCost, distance: item.distance });
-      }
       continue;
     }
     levels.set(geometry.id, supportsShell ? "shell" : "full");
   }
 
-  // 视口外保留区：维持上一帧非 shell 层级；之前为 shell 的按 preview 预算预热
+  // 视口外保留区：预算约束与视口内共用同一份总量；保留区只允许 preview（不保持 / 升级 full）
   retain.sort((a, b) => a.distance - b.distance || a.geometry.id.localeCompare(b.geometry.id));
   for (const item of retain) {
     const { geometry } = item;
     const profile = getNodeRenderProfile(geometry.type);
-    const prev = prevLevels?.get(geometry.id);
-    if (prev && prev !== "shell") {
-      levels.set(geometry.id, prev);
-      continue;
-    }
+    const supportsPreview = Boolean(profile?.previewKey);
+    const supportsShell = profile?.supportsShell ?? true;
     const previewCost = previewWeight(geometry.type);
-    if (profile?.previewKey && previewUnits + previewCost <= budget.previewBudget) {
+    if (input.allowRetainPreview !== false && supportsPreview && previewUnits + previewCost <= budget.previewBudget) {
       levels.set(geometry.id, "preview");
       previewUnits += previewCost;
-      priorities.push({ id: geometry.id, level: "preview", cost: previewCost, distance: item.distance });
-    } else {
-      levels.set(geometry.id, profile?.supportsShell === false ? "full" : "shell");
+      continue;
     }
+    levels.set(geometry.id, supportsShell ? "shell" : "full");
   }
 
-  return { levels, priorities };
+  return { levels, meta };
 }
 
 export interface EdgeProjectionInput {
@@ -262,7 +299,7 @@ export function projectVisibleEdges(input: EdgeProjectionInput): Edge[] {
   } = input;
   if (viewportWidth <= 0 || viewportHeight <= 0) return [...edges];
 
-  const geometries = computeNodeGeometries(nodes);
+  const geometries = getNodeGeometries(nodes);
   const vLeft = -edgeMargin;
   const vTop = -edgeMargin;
   const vRight = viewportWidth + edgeMargin;
@@ -288,9 +325,10 @@ export function projectVisibleEdges(input: EdgeProjectionInput): Edge[] {
       Boolean(forcedNodeIds?.has(edge.source)) || Boolean(forcedNodeIds?.has(edge.target));
     const selected = Boolean(selectedEdgeIds?.has(edge.id));
     if (!intersects && !endpointForced && !selected) continue;
+    const insideViewport = right >= 0 && left <= viewportWidth && bottom >= 0 && top <= viewportHeight;
     candidates.push({
       edge,
-      priority: selected ? 0 : endpointForced ? 1 : 2,
+      priority: selected ? 0 : endpointForced ? 1 : insideViewport ? 2 : 3,
       distance: Math.hypot((left + right) / 2 - centerX, (top + bottom) / 2 - centerY),
     });
   }

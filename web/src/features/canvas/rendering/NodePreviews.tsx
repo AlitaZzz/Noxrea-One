@@ -85,7 +85,7 @@ function VideoPreview({ nodeId, data, label }: NodePreviewProps) {
   );
 }
 
-function AudioPreview({ data, label }: NodePreviewProps) {
+function AudioPreview({ label }: NodePreviewProps) {
   const { t } = useTranslation();
   const display = label || t("node.audio");
   return (

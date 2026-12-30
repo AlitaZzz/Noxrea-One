@@ -23,8 +23,11 @@ function toNumber(v: unknown): number | undefined {
 }
 
 /** 取节点尺寸：实测值 > style 显式值 > 兜底猜测 */
-export function measureNode(node: AnyNode): Size {
-  const measured = getNodeMeasured(node.id);
+export function measureNode(
+  node: AnyNode,
+  measuredByNodeId?: ReadonlyMap<string, { width: number; height: number }>,
+): Size {
+  const measured = measuredByNodeId ? measuredByNodeId.get(node.id) : getNodeMeasured(node.id);
   return {
     width: toNumber(measured?.width) ?? toNumber(node.style?.width) ?? FALLBACK_WIDTH,
     height: toNumber(measured?.height) ?? toNumber(node.style?.height) ?? FALLBACK_HEIGHT,

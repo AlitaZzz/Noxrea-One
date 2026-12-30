@@ -17,6 +17,7 @@ import {
   resetRenderStore,
   setRenderControllerActive,
 } from "@/features/canvas/rendering/render-store";
+import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
 import type { AnyNode } from "@/features/canvas/types";
 
 function node(id: string, type: string, x: number, y: number, width = 100, height = 100): AnyNode {
@@ -59,13 +60,35 @@ describe("computeRenderPlan", () => {
       forcedIds: new Set(),
       prevLevels: new Map([["retain", "preview"]]),
       overview: false,
-      budget: { previewBudget: 10, fullBudget: 1 },
+      budget: { previewBudget: 10, fullBudget: 6 },
     });
     expect(plan.levels.get("near")).toBe("full");
     expect(plan.levels.get("far")).toBe("shell");
     // 保留区维持上一帧非 shell 层级
     expect(plan.levels.get("retain")).toBe("preview");
-    expect(plan.priorities.some((item) => item.id === "near" && item.level === "full")).toBe(true);
+    expect(plan.meta.get("near")?.insideViewport).toBe(true);
+  });
+
+  it("上传 previewSize 参与渲染几何与视口判定（与 React Flow 投影同口径）", () => {
+    const uploading = node("uploading", "image-node", -1500, 100, 100, 100);
+    useCanvasRuntimeStore.getState().setUpload("uploading", {
+      uploading: true,
+      version: 1,
+      previewSize: { width: 2000, height: 500 },
+    });
+    try {
+      const plan = computeRenderPlan({
+        nodes: [uploading],
+        viewport,
+        ...viewportSize,
+        forcedIds: new Set(),
+        overview: false,
+      });
+      expect(plan.meta.get("uploading")?.insideViewport).toBe(true);
+      expect(plan.levels.get("uploading")).not.toBe("shell");
+    } finally {
+      useCanvasRuntimeStore.getState().resetRuntime();
+    }
   });
 
   it("强制集始终 full，不计入预算且不受概览缩放影响", () => {
@@ -98,18 +121,17 @@ describe("computeRenderPlan", () => {
         ["edge", "preview"],
       ]),
       overview: false,
-      budget: { previewBudget: 100, fullBudget: 100 },
+      budget: { previewBudget: 100, fullBudget: 2 },
     });
     expect(plan.levels.get("center")).toBe("full");
-    expect(plan.levels.get("edge")).toBe("full");
-    expect(plan.priorities.map((item) => item.id)).toEqual(["center", "edge"]);
-    expect(plan.priorities[0]!.cost).toBe(nodeLevelCost("image-node", "full"));
+    expect(plan.levels.get("edge")).toBe("preview");
+    expect(nodeLevelCost("image-node", "full")).toBe(2);
   });
 
   it("预览预算按节点权重计算；轻量节点比重型节点占用更少预算", () => {
     const textCost = nodeLevelCost("text-node", "preview");
     const timelineCost = nodeLevelCost("timeline-node", "preview");
-    expect(timelineCost).toBeGreaterThan(textCost);
+    expect(textCost).toBeGreaterThan(timelineCost);
 
     const plan = computeRenderPlan({
       nodes: [node("t", "timeline-node", 100, 100), node("txt", "text-node", 300, 100)],
@@ -117,11 +139,154 @@ describe("computeRenderPlan", () => {
       ...viewportSize,
       forcedIds: new Set(),
       overview: true,
-      budget: { previewBudget: textCost, fullBudget: 0 },
+      budget: { previewBudget: timelineCost, fullBudget: 0 },
     });
-    // 文本按距离优先占用 preview 预算，时间线预算不足降为 shell
-    expect(plan.levels.get("txt")).toBe("preview");
-    expect(plan.levels.get("t")).toBe("shell");
+    // 时间线 preview 成本更低，优先占用预算；文本预算不足降为 shell
+    expect(plan.levels.get("t")).toBe("preview");
+    expect(plan.levels.get("txt")).toBe("shell");
+  });
+
+  it("保留区节点计入同一份预算：full 预算耗尽时降级 preview", () => {
+    const plan = computeRenderPlan({
+      nodes: [
+        node("visible", "image-node", 100, 100),
+        node("retain", "image-node", 1250, 100),
+      ],
+      viewport,
+      ...viewportSize,
+      forcedIds: new Set(),
+      prevLevels: new Map([["retain", "full"]]),
+      overview: false,
+      budget: { previewBudget: 1, fullBudget: 2 },
+    });
+    expect(plan.levels.get("visible")).toBe("full");
+    expect(plan.levels.get("retain")).toBe("preview");
+  });
+
+  it("概览态保留区的旧 full 节点最多降为 preview", () => {
+    const plan = computeRenderPlan({
+      nodes: [node("retain", "image-node", 1250, 100)],
+      viewport,
+      ...viewportSize,
+      forcedIds: new Set(),
+      prevLevels: new Map([["retain", "full"]]),
+      overview: true,
+      budget: { previewBudget: 10, fullBudget: 100 },
+    });
+    expect(plan.levels.get("retain")).toBe("preview");
+  });
+
+  it("概览态保留区未评估节点也按预算预热 preview", () => {
+    const plan = computeRenderPlan({
+      nodes: [node("retain-new", "image-node", 1250, 100)],
+      viewport,
+      ...viewportSize,
+      forcedIds: new Set(),
+      prevLevels: new Map(),
+      overview: true,
+      budget: { previewBudget: 1, fullBudget: 100 },
+    });
+    expect(plan.levels.get("retain-new")).toBe("preview");
+  });
+
+  it("手势预览预算不把已 full 节点计入 previewBudget", () => {
+    const plan = computeRenderPlan({
+      nodes: [
+        node("full", "image-node", 100, 100),
+        node("new-shell", "image-node", 300, 100),
+      ],
+      viewport,
+      ...viewportSize,
+      forcedIds: new Set(),
+      prevLevels: new Map([
+        ["full", "full"],
+        ["new-shell", "shell"],
+      ]),
+      overview: true,
+      allowRetainPreview: false,
+      gesturePreviewOnly: true,
+      budget: { previewBudget: 1, fullBudget: 0 },
+    });
+    expect(plan.levels.get("full")).toBe("full");
+    expect(plan.levels.get("new-shell")).toBe("preview");
+  });
+
+  it("手势期关闭保留区预热：保留区节点落 shell，即使预算充足", () => {
+    const plan = computeRenderPlan({
+      nodes: [node("retain", "image-node", 1250, 100)],
+      viewport,
+      ...viewportSize,
+      forcedIds: new Set(),
+      prevLevels: new Map([["retain", "preview"]]),
+      overview: true,
+      allowRetainPreview: false,
+      budget: { previewBudget: 100, fullBudget: 0 },
+    });
+    expect(plan.levels.get("retain")).toBe("shell");
+  });
+
+  it("非概览态保留区也不保持 full：旧 full 节点降为 preview（预算不足降 shell）", () => {
+    const plan = computeRenderPlan({
+      nodes: [node("retain", "image-node", 1250, 100)],
+      viewport,
+      ...viewportSize,
+      forcedIds: new Set(),
+      prevLevels: new Map([["retain", "full"]]),
+      overview: false,
+      budget: { previewBudget: 10, fullBudget: 100 },
+    });
+    expect(plan.levels.get("retain")).toBe("preview");
+
+    const noBudget = computeRenderPlan({
+      nodes: [node("retain", "image-node", 1250, 100)],
+      viewport,
+      ...viewportSize,
+      forcedIds: new Set(),
+      prevLevels: new Map([["retain", "full"]]),
+      overview: false,
+      budget: { previewBudget: 0, fullBudget: 100 },
+    });
+    expect(noBudget.levels.get("retain")).toBe("shell");
+  });
+
+  it("升级优先级先看距离再看保留层级：更近的 shell 节点先获 full 预算", () => {
+    const plan = computeRenderPlan({
+      nodes: [
+        node("near-shell", "image-node", 450, 350),
+        node("far-preview", "image-node", 950, 750),
+      ],
+      viewport,
+      ...viewportSize,
+      forcedIds: new Set(),
+      prevLevels: new Map([
+        ["near-shell", "shell"],
+        ["far-preview", "preview"],
+      ]),
+      overview: false,
+      budget: { previewBudget: 10, fullBudget: 2 },
+    });
+    expect(plan.levels.get("near-shell")).toBe("full");
+    expect(plan.levels.get("far-preview")).toBe("preview");
+  });
+
+  it("升级优先级：视口内节点优先于视口外邻近节点（即使距离中心更远）", () => {
+    const plan = computeRenderPlan({
+      nodes: [
+        node("inside", "text-node", 950, 750),
+        node("margin", "text-node", 1060, 350),
+      ],
+      viewport,
+      ...viewportSize,
+      forcedIds: new Set(),
+      prevLevels: new Map([
+        ["inside", "preview"],
+        ["margin", "preview"],
+      ]),
+      overview: false,
+      budget: { previewBudget: 10, fullBudget: 6 },
+    });
+    expect(plan.levels.get("inside")).toBe("full");
+    expect(plan.levels.get("margin")).toBe("preview");
   });
 
   it("组节点等 previewKey=null 的轻量容器始终 full", () => {
@@ -181,6 +346,27 @@ describe("projectVisibleEdges", () => {
       selectedEdgeIds,
     });
     expect(forced.map((edge) => edge.id)).toEqual(["near", "far", "long", "selected-far"]);
+  });
+
+  it("超过预算时优先保留与视口相交的跨视口长边，而不是仅与边距相交的边", () => {
+    const tierNodes = [
+      node("a", "image-node", 100, 100),
+      node("far", "image-node", 10000, 100),
+      node("c", "image-node", 1100, 300),
+      node("d", "image-node", 1150, 300),
+    ];
+    const tierEdges = [
+      { id: "long", source: "a", target: "far" },
+      { id: "margin", source: "c", target: "d" },
+    ] as unknown as Edge[];
+    const kept = projectVisibleEdges({
+      edges: tierEdges,
+      nodes: tierNodes,
+      viewport,
+      ...viewportSize,
+      edgeBudget: 1,
+    });
+    expect(kept.map((edge) => edge.id)).toEqual(["long"]);
   });
 
   it("视口尺寸未就绪时返回全部边；超出预算优先保留选中边", () => {

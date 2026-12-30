@@ -3,7 +3,7 @@
  *
  * - getNodeCenter(node)：纯函数，返回节点几何中心的世界坐标。
  *   传入节点的 position 必须是绝对坐标（成员先经 absoluteNodeOf 换算）。
- *   尺寸优先取实测值（node.measured），其次是 node.width/height，
+ *   尺寸优先取运行态实测值，其次是 node.width/height，
  *   全部缺失时才回退到 200，避免回退猜测造成视口偏移。
  * - useCenterNode()：Hook，返回一个以给定节点为中心对齐视口的回调。
  *   须在 ReactFlowProvider 内使用。
