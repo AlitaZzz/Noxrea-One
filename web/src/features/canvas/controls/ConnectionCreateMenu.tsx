@@ -7,9 +7,6 @@
 import { memo, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 
-import { PictureOutlined, VideoCameraOutlined } from "@/components/ui/AppIcon";
-import { TextIcon } from "@/components/ui/AppIcon";
-import { WaveIcon } from "@/components/ui/AppIcon";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -17,14 +14,19 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { canConnect, canConnectToInput } from "@/features/canvas/registry/node-registry";
-import { NODE_TYPE } from "@/lib/constants";
+import {
+  canConnect,
+  listNodeDefinitions,
+} from "@/features/canvas/registry/node-registry";
+import { getNodeTypeIcon } from "@/features/canvas/registry/NodeDisplay";
 
 export interface PendingConnectionCreate {
   /** 参与本次连线的全部节点 id 与类型（单节点连线时长度为 1；
    *  批量 Handle——框选外框取选中节点、组右缘取组成员——及多选扇出时为全部参与节点） */
   sourceNodeIds: string[];
   sourceNodeTypes: string[];
+  /** 各参与节点自身是否具备输入能力（如 upload 素材图片/视频不可作 target） */
+  sourceNodeAcceptsInput: boolean[];
   /** 连接方向：从 source 节点右侧 Handle 拖出 = "output"（新节点为下游）；
    *            从 source 节点左侧 Handle 拉入 = "input"（新节点为上游） */
   direction: "input" | "output";
@@ -52,12 +54,20 @@ function ConnectionCreateMenu({ pending, onSelect, onClose }: Props) {
     return () => document.removeEventListener("contextmenu", onClose);
   }, [onClose]);
 
-  const nodeOptions = [
-    { type: NODE_TYPE.TEXT, label: t("node.text"), icon: <TextIcon /> },
-    { type: NODE_TYPE.IMAGE, label: t("node.image"), icon: <PictureOutlined /> },
-    { type: NODE_TYPE.VIDEO, label: t("node.video"), icon: <VideoCameraOutlined /> },
-    { type: NODE_TYPE.AUDIO, label: t("node.audio"), icon: <WaveIcon /> },
-  ];
+  // 可创建类型由节点注册表派生：具备连接能力的可创建节点才出现在连线创建菜单
+  const nodeOptions = listNodeDefinitions()
+    .filter(
+      (definition) =>
+        definition.showInCreateMenu &&
+        definition.connectionCreateOrder !== undefined &&
+        (definition.connection.outputTypes.length > 0 || definition.connection.inputTypes.length > 0),
+    )
+    .sort((a, b) => (a.connectionCreateOrder ?? 0) - (b.connectionCreateOrder ?? 0))
+    .map((definition) => ({
+      type: definition.type,
+      label: t(definition.labelKey),
+      icon: getNodeTypeIcon(definition.type),
+    }));
 
   return (
     <>
@@ -86,7 +96,10 @@ function ConnectionCreateMenu({ pending, onSelect, onClose }: Props) {
             const disabled =
               pending.direction === "output"
                 ? !pending.sourceNodeTypes.every((t) => canConnect(t, opt.type))
-                : !pending.sourceNodeTypes.every((t) => canConnectToInput(t, opt.type));
+                : !pending.sourceNodeTypes.every(
+                    (t, index) =>
+                      (pending.sourceNodeAcceptsInput[index] ?? false) && canConnect(opt.type, t),
+                  );
             return (
               <DropdownMenuItem
                 key={opt.type}

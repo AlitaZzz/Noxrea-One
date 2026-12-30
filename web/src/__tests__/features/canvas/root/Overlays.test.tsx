@@ -337,6 +337,7 @@ describe("GlobalOverlays 挂载条件", () => {
     const pending: PendingConnectionCreate = {
       sourceNodeIds: ["a", "b"],
       sourceNodeTypes: [NODE_TYPE.TEXT, NODE_TYPE.TEXT],
+      sourceNodeAcceptsInput: [true, true],
       direction: "output",
       canvasPosition: { x: 300, y: 200 },
       screenPosition: { x: 300, y: 200 },

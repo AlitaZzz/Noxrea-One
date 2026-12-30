@@ -118,9 +118,10 @@ function CanvasSurface({ slots }: CanvasSurfaceProps) {
   const selectedNodeIds = useCanvasRuntimeStore((s) => s.selectedNodeIds);
   const selectedEdgeIds = useCanvasRuntimeStore((s) => s.selectedEdgeIds);
   const measuredByNodeId = useCanvasRuntimeStore((s) => s.measuredByNodeId);
+  const uploadsByNodeId = useCanvasRuntimeStore((s) => s.uploadsByNodeId);
   const flowNodes = useMemo(
-    () => projectFlowNodes(nodes, selectedNodeIds, measuredByNodeId),
-    [nodes, selectedNodeIds, measuredByNodeId],
+    () => projectFlowNodes(nodes, selectedNodeIds, measuredByNodeId, uploadsByNodeId),
+    [nodes, selectedNodeIds, measuredByNodeId, uploadsByNodeId],
   );
   // 媒体编辑面板（含时间线）打开时画布整体让出键盘：面板自己的快捷键之外，
   // React Flow 的 panActivationKeyCode（Space）也必须在窗口级停用，否则它会
@@ -153,13 +154,14 @@ function CanvasSurface({ slots }: CanvasSurfaceProps) {
   // 因此拖动期间本组件不再随每帧重渲染（规则见 drag/drag-preview-session.ts）。
   const canvasContainerRef = useRef<HTMLDivElement | null>(null);
   const rfStore = useStoreApi();
+  const cancelFlowConnection = useCallback(() => rfStore.getState().cancelConnection(), [rfStore]);
   // 缩放手势会话先于渲染控制器创建：控制器需要在手势期间暂停非强制层级升级
   const [resizeSession] = useState(
     () =>
       new ResizeSession({
         root: canvasContainerRef,
         getNodes: () => useCanvasStore.getState().nodes,
-        setNodes: (next) => useCanvasStore.getState().setNodes(next, { forceHistory: true }),
+        setNodes: (next) => useCanvasStore.getState().setNodes(next, { history: { kind: "step" } }),
         markDirtyImmediate,
       }),
   );
@@ -178,7 +180,7 @@ function CanvasSurface({ slots }: CanvasSurfaceProps) {
         root: canvasContainerRef,
         getNodes: () => useCanvasStore.getState().nodes,
         getSelectedNodeIds: () => useCanvasRuntimeStore.getState().selectedNodeIds,
-        setNodes: (next) => useCanvasStore.getState().setNodes(next),
+        setNodes: (next, origin) => useCanvasStore.getState().setNodes(next, { history: origin }),
         markDirtyImmediate,
         getZoom: () => rfStore.getState().transform[2],
       }),
@@ -329,6 +331,7 @@ function CanvasSurface({ slots }: CanvasSurfaceProps) {
     screenToFlowPosition,
     onConnectStart: canvasInteraction.onConnectStart,
     onConnectEnd: canvasInteraction.onConnectEnd,
+    cancelFlowConnection,
   });
 
   const {
@@ -354,7 +357,7 @@ function CanvasSurface({ slots }: CanvasSurfaceProps) {
     if (!data || typeof data !== "object") return;
     const asset = data as AssetItem;
     const node = createAssetNode(asset, pos, findFreePosition);
-    addNodes([node], { forceHistory: true });
+    addNodes([node], { history: { kind: "step" } });
     message.success(t("asset.added"));
   }, [addNodes, message, t]);
 

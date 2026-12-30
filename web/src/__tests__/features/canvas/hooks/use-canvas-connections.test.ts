@@ -185,6 +185,7 @@ describe("拖线落点分流", () => {
     expect(result.current.pendingConnectionCreate).toMatchObject({
       sourceNodeIds: ["a"],
       sourceNodeTypes: [NODE_TYPE.TEXT],
+      sourceNodeAcceptsInput: [true],
       direction: "output",
       canvasPosition: { x: 1000, y: 1000 },
     });
@@ -216,6 +217,52 @@ describe("拖线落点分流", () => {
     expect(useCanvasStore.getState().edges.map((e) => `${e.source}->${e.target}`)).toEqual([
       "a->b",
     ]);
+  });
+
+  it("Escape 取消连接会话后：松手不再建边 / 弹菜单，下一次连接恢复正常", () => {
+    const target = node("b", { position: { x: 100, y: 200 } });
+    useCanvasStore.setState({ nodes: [node("a"), target] });
+    const { result, onConnectEnd } = renderConnections({ x: 150, y: 250 });
+
+    const bubbleKeydown = vi.fn();
+    window.addEventListener("keydown", bubbleKeydown);
+    try {
+      act(() => {
+        result.current.handleConnectStart({}, { handleType: "target" });
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      });
+    } finally {
+      window.removeEventListener("keydown", bubbleKeydown);
+    }
+    // 连接取消在捕获阶段拦截 Escape，画布键盘守卫不再继续清空选区
+    expect(bubbleKeydown).not.toHaveBeenCalled();
+    expect(onConnectEnd).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      // React Flow 在取消后仍会于 pointerup 触发 onConnect / onConnectEnd
+      result.current.handleConnect({ source: "b", target: "a" });
+      result.current.handleConnectEnd(pointerUp(150, 250), endState(node("a"), target));
+    });
+    expect(useCanvasStore.getState().edges).toEqual([]);
+    expect(result.current.pendingConnectionCreate).toBeNull();
+    expect(onConnectEnd).toHaveBeenCalledTimes(1);
+
+    // 取消闩锁已在 handleConnectEnd 消费：下一次连接照常弹菜单
+    const { result: next, screenToFlowPosition } = renderConnections({ x: 1000, y: 1000 });
+    void screenToFlowPosition;
+    act(() => {
+      next.current.handleConnectStart({}, { handleType: "source", nodeId: "a" });
+      next.current.handleConnectEnd(pointerUp(1000, 1000), endState(node("a"), null));
+    });
+    expect(next.current.pendingConnectionCreate?.direction).toBe("output");
+  });
+
+  it("连接中卸载：清理连接交互状态，不留 connecting", () => {
+    useCanvasStore.setState({ nodes: [node("a")] });
+    const { result, unmount, onConnectEnd } = renderConnections();
+    act(() => result.current.handleConnectStart({}, { handleType: "source", nodeId: "a" }));
+    unmount();
+    expect(onConnectEnd).toHaveBeenCalledTimes(1);
   });
 
   it("待创建菜单期间的预览锚点取源节点右缘正中", () => {

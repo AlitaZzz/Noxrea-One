@@ -8,22 +8,18 @@
 "use client";
 
 import type { Connection, Edge, FinalConnectionState } from "@xyflow/react";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { BatchConnectHandlers } from "@/features/canvas/controls/BatchConnectContext";
 import type { PendingConnectionCreate } from "@/features/canvas/controls/ConnectionCreateMenu";
-import {
-  createAudioNode,
-  createEdge,
-  createImageNode,
-  createTextNode,
-  createVideoNode,
-} from "@/features/canvas/node-defaults";
+import { createDefaultNode, createEdge } from "@/features/canvas/node-defaults";
+import { getNodeDefinition } from "@/features/canvas/registry/node-registry";
 import {
   buildConnectionPairs,
   buildFanInPairs,
   buildFanoutPairs,
   connectionWouldCreate,
+  nodeAcceptsInput,
 } from "@/features/canvas/shared/connection-rules";
 import {
   buildNodeIndex,
@@ -38,8 +34,8 @@ import {
   useCanvasStore,
   withHistoryBatch,
 } from "@/features/canvas/stores/canvas-store";
+import type { HistoryOrigin } from "@/features/canvas/stores/history-recorder";
 import type { AnyNode } from "@/features/canvas/types";
-import { NODE_TYPE } from "@/lib/constants";
 
 // 无待定连线时的稳定空锚点：程序化位置帧逐帧重渲染本组件，返回字面量 [] 会让
 // pendingPreviewAnchors 每次都是新引用。只读、由使用方 map，不做原地修改。
@@ -51,6 +47,8 @@ export interface UseCanvasConnectionsOptions {
   screenToFlowPosition: (position: { x: number; y: number }) => { x: number; y: number };
   onConnectStart: () => void;
   onConnectEnd: () => void;
+  /** 取消 React Flow 内部连接线（Escape / 失焦 / 指针离开窗口时由画布宿主提供） */
+  cancelFlowConnection?: () => void;
 }
 
 export function useCanvasConnections({
@@ -58,14 +56,22 @@ export function useCanvasConnections({
   screenToFlowPosition,
   onConnectStart,
   onConnectEnd,
+  cancelFlowConnection,
 }: UseCanvasConnectionsOptions) {
   const setEdges = useCanvasStore((s) => s.setEdges);
   const setNodes = useCanvasStore((s) => s.setNodes);
   const addNodes = useCanvasStore((s) => s.addNodes);
+  // 记录连接起始 Handle 类型（onConnectStart 提供，比 onConnectEnd 的 fromHandle.type 可靠）
+  const connectStartHandleTypeRef = useRef<"source" | "target" | null>(null);
+  const connectingNodeIdRef = useRef<string | null>(null);
+  /** 当前连接会话已被本地取消（React Flow 仍持有指针拖拽直到 pointerup） */
+  const connectionCancelledRef = useRef(false);
+  /** 当前是否有进行中的连接会话（不依赖 nodeId，防止参数缺失时取消失效） */
+  const connectionActiveRef = useRef(false);
 
   /** 批量建边：去重已存在的连线，新边统一触发参考置尾与落库 */
   const batchConnect = useCallback(
-    (pairs: { source: string; target: string }[]) => {
+    (pairs: { source: string; target: string }[], history?: HistoryOrigin) => {
       if (pairs.length === 0) return;
       const state = useCanvasStore.getState();
       const existing = new Set(state.edges.map((e) => `${e.source}->${e.target}`));
@@ -74,7 +80,7 @@ export function useCanvasConnections({
         .map((p) => createEdge(p.source, p.target));
       if (fresh.length === 0) return;
       // 连线是离散操作：必定压栈（不再依赖节流窗口）
-      setEdges([...state.edges, ...fresh], { forceHistory: true });
+      setEdges([...state.edges, ...fresh], { history: history ?? { kind: "step" } });
       bumpRefOrderToTail(fresh);
       markDirtyImmediate();
     },
@@ -83,6 +89,9 @@ export function useCanvasConnections({
 
   const handleConnect = useCallback(
     (connection: Pick<Connection, "source" | "target">) => {
+      // 已取消的连接会话（Escape / 失焦 / 指针离开窗口）在指针松开时 React Flow 仍会
+      // 触发 onConnect：必须拦截，避免取消后仍按落点建边
+      if (connectionCancelledRef.current) return;
       if (!connection.source || !connection.target) return;
       // 扇出语义、类型校验与自连排除统一在 buildConnectionPairs（见 shared/connection-rules）
       const pairs = buildConnectionPairs(
@@ -118,20 +127,38 @@ export function useCanvasConnections({
   // ── 拖拽连线到空白处弹出「创建连接节点」菜单 ──
   const [pendingConnectionCreate, setPendingConnectionCreate] =
     useState<PendingConnectionCreate | null>(null);
-  // 记录连接起始 Handle 类型（onConnectStart 提供，比 onConnectEnd 的 fromHandle.type 可靠）
-  const connectStartHandleTypeRef = useRef<"source" | "target" | null>(null);
+  const setConnectingNode = useCallback((nodeId: string | null) => {
+    if (connectingNodeIdRef.current === nodeId) return;
+    const runtime = useCanvasRuntimeStore.getState();
+    if (connectingNodeIdRef.current) runtime.setForcedFullReason(connectingNodeIdRef.current, "connecting", false);
+    connectingNodeIdRef.current = nodeId;
+    if (nodeId) runtime.setForcedFullReason(nodeId, "connecting", true);
+  }, []);
 
   const handleConnectStart = useCallback(
-    (_: unknown, params: { handleType: "source" | "target" | null }) => {
+    (_: unknown, params: { handleType: "source" | "target" | null; nodeId?: string | null }) => {
+      connectionCancelledRef.current = false;
+      connectionActiveRef.current = true;
       connectStartHandleTypeRef.current = params.handleType ?? null;
+      setConnectingNode(params.nodeId ?? null);
       onConnectStart();
     },
-    [onConnectStart],
+    [onConnectStart, setConnectingNode],
   );
 
   const handleConnectEnd = useCallback(
     (event: MouseEvent | TouchEvent, connectionState: FinalConnectionState) => {
+      const cancelled = connectionCancelledRef.current;
+      connectionCancelledRef.current = false;
+      connectionActiveRef.current = false;
+      if (cancelled) {
+        // 取消会话的收尾：不建边、不弹创建菜单，也不再重复派发 onConnectEnd
+        connectStartHandleTypeRef.current = null;
+        setConnectingNode(null);
+        return;
+      }
       // 连接结束（成功或取消）复位交互状态
+      setConnectingNode(null);
       onConnectEnd();
       // 由起始 Handle 的 type 判断连接方向：
       //   source = 从右侧输出 Handle 拖出 → 新节点为下游（output）
@@ -187,15 +214,17 @@ export function useCanvasConnections({
 
       // 落点为空白 → 弹创建菜单。预览线的锚点不再随状态存储，渲染时按
       // sourceNodeIds + direction 逐节点取边缘锚点（见 pendingPreviewAnchors）
+      const canonicalSource = state.nodes.find((n) => n.id === sourceNode.id);
       setPendingConnectionCreate({
         sourceNodeIds: [sourceNode.id],
         sourceNodeTypes: [sourceNode.type ?? ""],
+        sourceNodeAcceptsInput: [canonicalSource ? nodeAcceptsInput(canonicalSource) : false],
         direction,
         canvasPosition,
         screenPosition: { x: clientX, y: clientY },
       });
     },
-    [screenToFlowPosition, onConnectEnd, handleConnect],
+    [screenToFlowPosition, onConnectEnd, handleConnect, setConnectingNode],
   );
 
   const handleCreateConnectedNode = useCallback(
@@ -203,23 +232,8 @@ export function useCanvasConnections({
       if (!pendingConnectionCreate) return;
       const { sourceNodeIds, canvasPosition, direction } = pendingConnectionCreate;
 
-      let newNode: AnyNode;
-      switch (nodeType) {
-        case NODE_TYPE.TEXT:
-          newNode = createTextNode(canvasPosition);
-          break;
-        case NODE_TYPE.IMAGE:
-          newNode = createImageNode(canvasPosition);
-          break;
-        case NODE_TYPE.VIDEO:
-          newNode = createVideoNode(canvasPosition);
-          break;
-        case NODE_TYPE.AUDIO:
-          newNode = createAudioNode(canvasPosition);
-          break;
-        default:
-          return;
-      }
+      if (!getNodeDefinition(nodeType)) return;
+      let newNode: AnyNode = createDefaultNode(nodeType, { position: canvasPosition });
 
       // 落点创建即归组：与拖入归组同规则「包含即归属」（group-bounds）。
       // 菜单创建是唯一不经过 drag stop 归属判定的放置入口，此前组内落点
@@ -250,10 +264,10 @@ export function useCanvasConnections({
 
       // 建节点 + 归组扩框 + 批量接线是同一原子操作：批量守卫合并为一条撤销
       //（addNodes 压入创建前快照，撤销一并回滚归组、扩框与接线）
-      withHistoryBatch(() => {
-        addNodes([newNode]);
+      withHistoryBatch((history) => {
+        addNodes([newNode], { history });
         if (joinedGroupId) {
-          setNodes(refitGroupRects(useCanvasStore.getState().nodes, [joinedGroupId]));
+          setNodes(refitGroupRects(useCanvasStore.getState().nodes, [joinedGroupId]), { history });
           markDirtyImmediate();
         }
         // 批量接线与菜单门控同口径（全有或全无，connection-rules）：
@@ -266,7 +280,7 @@ export function useCanvasConnections({
           direction === "output"
             ? buildFanoutPairs(participants, newNode)
             : buildFanInPairs(newNode, participants);
-        batchConnect(pairs);
+        batchConnect(pairs, history);
       });
     },
     [pendingConnectionCreate, addNodes, batchConnect, setNodes],
@@ -304,6 +318,7 @@ export function useCanvasConnections({
       setPendingConnectionCreate({
         sourceNodeIds: selected.map((n) => n.id),
         sourceNodeTypes: selected.map((n) => n.type ?? ""),
+        sourceNodeAcceptsInput: selected.map((n) => nodeAcceptsInput(n)),
         direction,
         canvasPosition,
         screenPosition,
@@ -328,6 +343,57 @@ export function useCanvasConnections({
   );
 
   const closeConnectionCreate = useCallback(() => setPendingConnectionCreate(null), []);
+
+  useEffect(() => {
+    /**
+     * 终止 React Flow XYHandle 仍在进行的拖拽：仅清 store 不会摘除其 document
+     * mousemove/mouseup 监听，鼠标在窗口外松开后再开新连接时，旧监听可能用过期
+     * connection 触发 onConnect。派发一次合成 mouseup 让 XYHandle 走完收尾并摘监听；
+     * 取消闩锁保证其 onConnect / onConnectEnd 被本 Hook 吞掉。
+     */
+    const terminateFlowHandle = () => {
+      cancelFlowConnection?.();
+      if (typeof document !== "undefined") {
+        document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
+      }
+    };
+    const cancelConnection = () => {
+      if (!connectionActiveRef.current) return;
+      connectionActiveRef.current = false;
+      connectionCancelledRef.current = true;
+      // 保留起始 Handle 类型直到 handleConnectEnd 消费，避免取消后的收尾按默认
+      // 方向误判；同时清掉 React Flow 内部连接线视觉
+      terminateFlowHandle();
+      setConnectingNode(null);
+      onConnectEnd();
+    };
+    const onPointerOut = (event: PointerEvent) => {
+      if (event.relatedTarget === null) cancelConnection();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || !connectionActiveRef.current) return;
+      // 捕获阶段取消连接并阻止画布键盘守卫继续清空选区（与批量连线一致）
+      event.preventDefault();
+      event.stopPropagation();
+      cancelConnection();
+    };
+    window.addEventListener("blur", cancelConnection);
+    window.addEventListener("pointerout", onPointerOut);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("blur", cancelConnection);
+      window.removeEventListener("pointerout", onPointerOut);
+      window.removeEventListener("keydown", onKeyDown, true);
+      if (connectionActiveRef.current) {
+        connectionActiveRef.current = false;
+        connectionCancelledRef.current = true;
+        terminateFlowHandle();
+        onConnectEnd();
+      }
+      connectStartHandleTypeRef.current = null;
+      setConnectingNode(null);
+    };
+  }, [setConnectingNode, onConnectEnd, cancelFlowConnection]);
 
   return {
     handleConnect,

@@ -53,6 +53,8 @@ export interface CanvasNodeDefinition {
   iconKey: string;
   displayOrder: number;
   showInCreateMenu: boolean;
+  /** 拖拽连线到空白处时「创建连接节点」菜单的顺序（仅可连线节点配置） */
+  connectionCreateOrder?: number;
   /** 幂等随机 id 前缀（t / i / v / a / d / g / l） */
   idPrefix: string;
   defaultSize: NodeSize;

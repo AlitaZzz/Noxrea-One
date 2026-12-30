@@ -3,10 +3,11 @@
  */
 import type { ComponentType, ReactNode } from "react";
 
-import type { CanvasCommandControlProps,CanvasCommandMenuItem } from "./command-definition";
 import type {
   CanvasCommandContext,
+  CanvasCommandControlProps,
   CanvasCommandDefinition,
+  CanvasCommandMenuItem,
   CanvasSurface,
   CanvasToolPlacement,
 } from "./command-definition";
@@ -21,6 +22,7 @@ import { NODE_TOOLBAR_COMMANDS, NODE_TOOLBAR_PLACEMENTS } from "./definitions/No
 import {
   isPlacementHidden,
   resolveOrderedPlacements,
+  setRegisteredPlacementKeys,
 } from "./tool-persistence";
 
 const COMMAND_LIST: readonly CanvasCommandDefinition[] = [
@@ -57,6 +59,7 @@ for (const placement of PLACEMENT_LIST) {
   }
   placementByKey.set(key, placement);
 }
+setRegisteredPlacementKeys(placementByKey.keys());
 
 export interface ResolvedTool {
   key: string;
@@ -117,6 +120,8 @@ export function resolveSurface(surface: CanvasSurface, ctx: CanvasCommandContext
 export function commandDisplayLabel(
   command: CanvasCommandDefinition,
   t: (key: string, options?: Record<string, unknown>) => string,
+  placement?: CanvasToolPlacement,
 ): string {
-  return command.labelKey ? t(command.labelKey) : command.id;
+  const key = placement?.displayLabelKey ?? command.labelKey;
+  return key ? t(key) : command.id;
 }

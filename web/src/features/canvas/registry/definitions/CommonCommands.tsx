@@ -16,7 +16,7 @@ import {
   VerticalLayoutIcon,
 } from "@/components/ui/AppIcon";
 import type { CanvasLayoutMode } from "@/features/canvas/shared/layout-modes";
-import { SELECTION_LAYOUT_SMART_MAX_UNITS } from "@/lib/constants";
+import { NODE_TYPE, SELECTION_LAYOUT_SMART_MAX_UNITS } from "@/lib/constants";
 import { modKey } from "@/lib/platform";
 
 import type {
@@ -84,7 +84,7 @@ export const COMMON_COMMANDS: readonly CanvasCommandDefinition[] = [
     label: (ctx) => ctx.t(ctx.surface === "node-toolbar" ? "common.layout" : "common.organize"),
     icon: () => <GroupGridIcon />,
     applicable: (ctx) =>
-      ctx.surface === "node-toolbar" ? ctx.nodeType === "group-node" : ctx.state.canLayout,
+      ctx.surface === "node-toolbar" ? ctx.nodeType === NODE_TYPE.GROUP : ctx.state.canLayout,
     children: (ctx) =>
       ctx.surface === "node-toolbar" ? groupLayoutChildren(ctx) : selectionLayoutChildren(ctx),
   },
@@ -99,7 +99,8 @@ export const COMMON_COMMANDS: readonly CanvasCommandDefinition[] = [
         <GroupIcon style={{ width: 16, height: 16 }} />
       ),
     applicable: (ctx) =>
-      ctx.surface === "selection-toolbar" && (ctx.state.hasGroup || ctx.state.canGroup),
+      (ctx.surface === "selection-toolbar" && (ctx.state.hasGroup || ctx.state.canGroup)) ||
+      (ctx.surface === "node-toolbar" && ctx.nodeType === NODE_TYPE.GROUP),
     run: (ctx) => {
       if (ctx.state.hasGroup) ctx.ports.ungroupSelection();
       else ctx.ports.groupSelection();
@@ -154,8 +155,9 @@ export const COMMON_COMMANDS: readonly CanvasCommandDefinition[] = [
 ];
 
 export const COMMON_SELECTION_PLACEMENTS: readonly CanvasToolPlacement[] = [
-  { surface: "selection-toolbar", command: "group-toggle", category: "selection", defaultOrder: 10, defaultVisible: true },
-  { surface: "selection-toolbar", command: "layout", category: "selection", defaultOrder: 20, defaultVisible: true },
+  { surface: "selection-toolbar", command: "group-toggle", category: "selection", defaultOrder: 10, defaultVisible: true, displayLabelKey: "common.groupOrUngroup" },
+  { surface: "node-toolbar", command: "group-toggle", category: "primary", defaultOrder: 12, defaultVisible: true, displayLabelKey: "common.ungroup" },
+  { surface: "selection-toolbar", command: "layout", category: "selection", defaultOrder: 20, defaultVisible: true, displayLabelKey: "common.organize" },
   { surface: "selection-toolbar", command: "duplicate-selection", category: "selection", defaultOrder: 30, defaultVisible: true },
   { surface: "selection-toolbar", command: "copy-selection", category: "more", defaultOrder: 40, defaultVisible: true },
   { surface: "selection-toolbar", command: "delete-selection", category: "more", defaultOrder: 50, defaultVisible: true },

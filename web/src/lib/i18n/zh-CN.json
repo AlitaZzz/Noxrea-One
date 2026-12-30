@@ -16,6 +16,7 @@
     "moreActions": "更多操作",
     "group": "编组",
     "ungroup": "解组",
+    "groupOrUngroup": "编组 / 解组",
     "layout": "布局",
     "organize": "整理",
     "smartLayoutLimit": "选区超过 {{limit}} 个布局单元，智能布局暂不可用",
@@ -145,11 +146,22 @@
     "toolbar": {
       "customize": "自定义工具栏",
       "customizeDescription": "调整各工具栏与菜单的显示顺序和显隐（仅保存在本设备）",
+      "control": {
+        "minimap": "小地图",
+        "snap": "吸附",
+        "zoom": "缩放"
+      },
       "quickTemplates": "快捷模板",
       "reset": "恢复默认",
       "moveUp": "上移",
       "moveDown": "下移",
       "toggleVisibility": "显示或隐藏",
+      "partition": {
+        "primary": "主按钮",
+        "more": "更多菜单",
+        "node": "节点右键菜单",
+        "canvas": "画布右键菜单"
+      },
       "category": {
         "ai": "AI",
         "clipboard": "剪贴板",

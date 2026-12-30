@@ -29,11 +29,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Separator } from "@/components/ui/separator";
 import { useCopySelectionSnapshot } from "@/features/canvas/hooks/use-canvas-clipboard-feedback";
-import {
-  arrangeGroupLayout,
-  groupSelectedNodes,
-  ungroupSelectedNodes,
-} from "@/features/canvas/hooks/use-group-operations";
+import { groupSelectedNodes, ungroupSelectedNodes } from "@/features/canvas/hooks/use-group-operations";
 import {
   type CanvasCommandContext,
   type CanvasCommandMenuItem,
@@ -144,6 +140,8 @@ export const SelectionToolbar = memo(function SelectionToolbar({
       speedMode: false,
       dismissSignal: 0,
       editableKey: null,
+      hasQuickTemplates: false,
+      hasPresetMenu: false,
     },
     ports: {
       ...NOOP_COMMAND_PORTS,
@@ -153,7 +151,6 @@ export const SelectionToolbar = memo(function SelectionToolbar({
       groupSelection: onGroup,
       ungroupSelection: onUngroup,
       arrangeSelection: (mode) => onLayout(mode),
-      arrangeGroupLayout: (nodeId, mode) => arrangeGroupLayout(nodeId, mode),
     },
   };
   const tools = resolveSurface("selection-toolbar", ctx);

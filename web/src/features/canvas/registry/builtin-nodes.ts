@@ -2,6 +2,11 @@
  * 内置 7 类节点的唯一一份声明（specs/canvas/canvas-node-tool-registry.md 规则 1）。
  * 节点专属元数据、工厂与连接规则只允许出现在本文件；其他模块查询 node-registry。
  */
+import {
+  acceptsCanvasNodeInput,
+  acceptsCanvasNodeOutput,
+} from "@leosa/shared/canvas-document";
+
 import { createNodeId } from "@/features/canvas/shared/node-id-registry";
 import { createEmptyTimelineData } from "@/features/canvas/timeline/model";
 import type {
@@ -52,12 +57,8 @@ function textHasContent(node: { data?: unknown }): boolean {
 const baseConnection = {
   outputTypes: [] as readonly string[],
   inputTypes: [] as readonly string[],
-  acceptsOutput: (type: string) => type !== NODE_TYPE.TIMELINE,
-  acceptsInput: (type: string | undefined, source: string | undefined) => {
-    if (type === NODE_TYPE.TIMELINE) return false;
-    if (type !== NODE_TYPE.IMAGE && type !== NODE_TYPE.VIDEO) return true;
-    return source !== "upload";
-  },
+  acceptsOutput: acceptsCanvasNodeOutput,
+  acceptsInput: acceptsCanvasNodeInput,
 };
 
 function connection(outputTypes: readonly string[], inputTypes: readonly string[]): NodeConnectionPolicy {
@@ -72,6 +73,7 @@ export const BUILTIN_NODE_DEFINITIONS: readonly CanvasNodeDefinition[] = [
     iconKey: "text",
     displayOrder: 4,
     showInCreateMenu: true,
+    connectionCreateOrder: 1,
     idPrefix: "t",
     defaultSize: { width: TEXT_NODE_DEFAULT_WIDTH, height: TEXT_NODE_DEFAULT_HEIGHT },
     minSize: { width: TEXT_NODE_DEFAULT_WIDTH, height: TEXT_NODE_DEFAULT_HEIGHT },
@@ -81,7 +83,7 @@ export const BUILTIN_NODE_DEFINITIONS: readonly CanvasNodeDefinition[] = [
       [NODE_TYPE.TEXT, NODE_TYPE.AUDIO, NODE_TYPE.IMAGE, NODE_TYPE.VIDEO],
       [NODE_TYPE.TEXT, NODE_TYPE.AUDIO, NODE_TYPE.IMAGE, NODE_TYPE.VIDEO],
     ),
-    renderProfile: { previewKey: "text", supportsShell: true, fullWeight: 1, previewWeight: 0.5 },
+    renderProfile: { previewKey: "text", supportsShell: true, fullWeight: 6, previewWeight: 1 },
     createNode: ({ position }: NodeCreateContext): TextNode => ({
       id: uid("t"),
       type: NODE_TYPE.TEXT,
@@ -108,6 +110,7 @@ export const BUILTIN_NODE_DEFINITIONS: readonly CanvasNodeDefinition[] = [
     iconKey: "image",
     displayOrder: 2,
     showInCreateMenu: true,
+    connectionCreateOrder: 2,
     idPrefix: "i",
     defaultSize: { width: DEFAULT_NODE_WIDTH, height: MEDIA_NODE_HEIGHT },
     minSize: { width: 120, height: 120 },
@@ -141,6 +144,7 @@ export const BUILTIN_NODE_DEFINITIONS: readonly CanvasNodeDefinition[] = [
     iconKey: "video",
     displayOrder: 3,
     showInCreateMenu: true,
+    connectionCreateOrder: 3,
     idPrefix: "v",
     defaultSize: { width: DEFAULT_NODE_WIDTH, height: MEDIA_NODE_HEIGHT },
     minSize: { width: 160, height: 100 },
@@ -150,7 +154,7 @@ export const BUILTIN_NODE_DEFINITIONS: readonly CanvasNodeDefinition[] = [
       [NODE_TYPE.TEXT, NODE_TYPE.VIDEO],
       [NODE_TYPE.TEXT, NODE_TYPE.IMAGE, NODE_TYPE.AUDIO, NODE_TYPE.VIDEO],
     ),
-    renderProfile: { previewKey: "video", supportsShell: true, fullWeight: 3, previewWeight: 1 },
+    renderProfile: { previewKey: "video", supportsShell: true, fullWeight: 2, previewWeight: 1 },
     createNode: ({ position, src, placeholderSize }: NodeCreateContext): VideoNode => ({
       id: uid("v"),
       type: NODE_TYPE.VIDEO,
@@ -180,6 +184,7 @@ export const BUILTIN_NODE_DEFINITIONS: readonly CanvasNodeDefinition[] = [
     iconKey: "audio",
     displayOrder: 5,
     showInCreateMenu: true,
+    connectionCreateOrder: 4,
     idPrefix: "a",
     defaultSize: { width: AUDIO_NODE_WIDTH, height: AUDIO_NODE_HEIGHT },
     minSize: { width: AUDIO_NODE_WIDTH, height: AUDIO_NODE_HEIGHT },
@@ -211,7 +216,7 @@ export const BUILTIN_NODE_DEFINITIONS: readonly CanvasNodeDefinition[] = [
     generationKind: null,
     hasContent: () => true,
     connection: connection([], []),
-    renderProfile: { previewKey: "director", supportsShell: true, fullWeight: 2, previewWeight: 1 },
+    renderProfile: { previewKey: "director", supportsShell: true, fullWeight: 1, previewWeight: 0.5 },
     createNode: ({ position }: NodeCreateContext): DirectorNode => ({
       id: uid("d"),
       type: NODE_TYPE.DIRECTOR,
@@ -255,7 +260,7 @@ export const BUILTIN_NODE_DEFINITIONS: readonly CanvasNodeDefinition[] = [
     generationKind: null,
     hasContent: () => true,
     connection: connection([], []),
-    renderProfile: { previewKey: "timeline", supportsShell: true, fullWeight: 4, previewWeight: 1 },
+    renderProfile: { previewKey: "timeline", supportsShell: true, fullWeight: 1, previewWeight: 0.5 },
     createNode: ({ position }: NodeCreateContext): TimelineNode => ({
       id: uid("l"),
       type: NODE_TYPE.TIMELINE,

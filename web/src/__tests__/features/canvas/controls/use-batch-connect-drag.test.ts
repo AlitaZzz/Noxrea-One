@@ -148,6 +148,12 @@ function windowBlur(): void {
   });
 }
 
+function windowPointerOut(relatedTarget: EventTarget | null = null): void {
+  act(() => {
+    window.dispatchEvent(new MouseEvent("pointerout", { relatedTarget }));
+  });
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.getState.mockImplementation(() => ({ nodes, edges: [] }));
@@ -263,6 +269,25 @@ describe("useBatchConnectDrag", () => {
     expect(ctx.result.current.preview).toBeNull();
   });
 
+  it("指针移出窗口：按取消处理，后续 pointerup 不提交；窗口内 pointerout 不取消", () => {
+    const ctx = setup("output");
+    mocks.findNodeAtFlowPoint.mockReturnValue(nodes[2]);
+
+    act(() => { ctx.result.current.startDrag(pointerEvent(0, 0)); });
+    pointerMove(20, 0);
+    expect(ctx.onDragStart).toHaveBeenCalledTimes(1);
+
+    windowPointerOut(document.body);
+    expect(ctx.onDragEnd).not.toHaveBeenCalled();
+    expect(ctx.result.current.preview).not.toBeNull();
+
+    windowPointerOut(null);
+    expect(ctx.onDragEnd).toHaveBeenCalledTimes(1);
+    expect(ctx.result.current.preview).toBeNull();
+    pointerUp(20, 0);
+    expect(ctx.onConnect).not.toHaveBeenCalled();
+  });
+
   it("窗口失焦：按取消处理，后续 pointerup 不提交", () => {
     const ctx = setup("output");
     mocks.findNodeAtFlowPoint.mockReturnValue(nodes[2]);
@@ -296,6 +321,26 @@ describe("useBatchConnectDrag", () => {
     expect(ctx.onDragStart).not.toHaveBeenCalled();
     expect(ctx.onDragEnd).not.toHaveBeenCalled();
     expect(ctx.result.current.preview).toBeNull();
+
+    pointerUp(400, 0);
+    expect(ctx.onConnect).not.toHaveBeenCalled();
+    expect(ctx.onConnectToBlank).not.toHaveBeenCalled();
+  });
+
+  it("Escape 取消拖拽会话：阻止键盘守卫继续处理，松手不建边 / 不弹菜单", () => {
+    const ctx = setup("output");
+    mocks.findNodeAtFlowPoint.mockReturnValue(nodes[2]);
+
+    act(() => { ctx.result.current.startDrag(pointerEvent(0, 0)); });
+    pointerMove(20, 0);
+    expect(ctx.onDragStart).toHaveBeenCalledTimes(1);
+
+    const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    const stopSpy = vi.spyOn(escape, "stopPropagation");
+    act(() => { window.dispatchEvent(escape); });
+    expect(escape.defaultPrevented).toBe(true);
+    expect(stopSpy).toHaveBeenCalled();
+    expect(ctx.onDragEnd).toHaveBeenCalledTimes(1);
 
     pointerUp(400, 0);
     expect(ctx.onConnect).not.toHaveBeenCalled();
@@ -475,13 +520,15 @@ describe("useBatchConnectDrag", () => {
       const registered = addListener.mock.calls
         .filter(([type]) =>
           type === "pointermove" || type === "pointerup" || type === "pointercancel"
-          || type === "blur")
+          || type === "blur" || type === "pointerout" || type === "keydown")
         .map(([type, listener]) => [type, listener] as const);
       expect(registered.map(([type]) => type)).toEqual([
         "pointermove",
         "pointerup",
         "pointercancel",
         "blur",
+        "pointerout",
+        "keydown",
       ]);
 
       // Escape 清空选区 / 组节点删除等会在拖拽中卸载消费者
@@ -489,7 +536,11 @@ describe("useBatchConnectDrag", () => {
 
       // 必须是同一函数身份被注销：只断言「移除了某类监听」无法发现遗漏
       for (const [type, listener] of registered) {
-        expect(removeListener).toHaveBeenCalledWith(type, listener);
+        if (type === "keydown") {
+          expect(removeListener).toHaveBeenCalledWith(type, listener, true);
+        } else {
+          expect(removeListener).toHaveBeenCalledWith(type, listener);
+        }
       }
       expect(ctx.onDragEnd).toHaveBeenCalledTimes(1);
       expect(mocks.clearConnectionTilt).toHaveBeenCalled();

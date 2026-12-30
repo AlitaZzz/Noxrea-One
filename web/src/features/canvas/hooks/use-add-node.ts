@@ -12,7 +12,7 @@ import { findFreePosition, useCanvasStore } from "@/features/canvas/stores/canva
 import type { AnyNode } from "@/features/canvas/types";
 
 /** 支持的节点 kind（与节点定义 kind 一致） */
-export type AddNodeType = "text" | "image" | "video" | "audio" | "group" | "director" | "timeline";
+export type AddNodeType = "text" | "image" | "video" | "audio" | "director" | "timeline";
 
 /**
  * 在画布中添加节点的 hook。
@@ -25,20 +25,16 @@ export function useAddNode() {
     (type: AddNodeType, at: { x: number; y: number }) => {
       const definition = getNodeDefinitionByKind(type);
       if (!definition) return;
-      const node: AnyNode =
-        type === "group"
-          ? createDefaultNode(definition.type, {
-              position: { x: 0, y: 0 },
-              size: { width: 400, height: 200 },
-            })
-          : createDefaultNode(definition.type, { position: { x: 0, y: 0 } });
+      const node: AnyNode = createDefaultNode(definition.type, {
+        position: { x: 0, y: 0 },
+      });
 
       const w = (node.style?.width as number) ?? 300;
       const h = (node.style?.height as number) ?? 200;
       node.position = findFreePosition({ width: w, height: h }, at);
 
       // 菜单 / 双击创建是离散操作：必定压栈，不受节流窗口影响
-      addNodes([node], { forceHistory: true });
+      addNodes([node], { history: { kind: "step" } });
     },
     [addNodes],
   );

@@ -1,7 +1,7 @@
 /**
  * 节点与连线工厂入口（specs/canvas/canvas-node-tool-registry.md 规则 1.4）。
  * 各类型节点创建统一委托给 `node-registry` 的 `createNode`；类型专属默认值只存在于
- * `registry/builtin-nodes.tsx`，本文件不再维护第二份尺寸 / data / id 前缀映射。
+ * `registry/builtin-nodes.ts`，本文件不再维护第二份尺寸 / data / id 前缀映射。
  */
 import type { NodeCreateContext } from "@/features/canvas/registry/node-definition";
 import { createNodeOfType, getNodeDefinition, getNodeIdPrefix } from "@/features/canvas/registry/node-registry";

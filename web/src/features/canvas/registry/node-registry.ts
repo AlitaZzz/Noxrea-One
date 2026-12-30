@@ -16,7 +16,7 @@ for (const definition of BUILTIN_NODE_DEFINITIONS) {
   definitionByKind.set(definition.kind, definition);
 }
 
-/** 节点类型 -> i18n key（未注册类型返回原 type，调用方按现有回退展示） */
+/** 节点类型 -> i18n key（未注册类型返回空串，调用方按现有回退展示） */
 export function getNodeLabelKey(type: string | undefined): string {
   return (type && definitionByType.get(type)?.labelKey) || "";
 }
@@ -85,16 +85,6 @@ export function canConnect(sourceType: string | undefined, targetType: string | 
   const source = getNodeDefinition(sourceType);
   if (!source || !source.connection.acceptsOutput(sourceType)) return false;
   return source.connection.outputTypes.includes(targetType);
-}
-
-/** inputType 节点输入是否接受 sourceType 来源 */
-export function canConnectToInput(inputType: string | undefined, sourceType: string | undefined): boolean {
-  if (!inputType || !sourceType) return false;
-  const input = getNodeDefinition(inputType);
-  const source = getNodeDefinition(sourceType);
-  if (!input || !source) return false;
-  if (!source.connection.acceptsOutput(sourceType)) return false;
-  return input.connection.inputTypes.includes(sourceType);
 }
 
 export function acceptsNodeInput(type: string | undefined, source: string | undefined): boolean {

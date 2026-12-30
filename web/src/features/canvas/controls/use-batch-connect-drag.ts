@@ -31,6 +31,7 @@ import {
   pairsWouldCreate,
 } from "@/features/canvas/shared/connection-rules";
 import { findNodeAtFlowPoint, getNodeBox, nodeEdgeAnchor } from "@/features/canvas/shared/node-hit-test";
+import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import type { AnyNode } from "@/features/canvas/types";
 
@@ -100,9 +101,34 @@ export function useBatchConnectDrag({
 
     /** 越过误触阈值后才真正进入拖拽：此时才进入 connecting、生成预览束线 */
     let started = false;
+    const forcedParticipants: string[] = [];
+    let forcedTargetId: string | null = null;
+    const setForcedTarget = (nextId: string | null) => {
+      if (forcedTargetId === nextId) return;
+      const runtime = useCanvasRuntimeStore.getState();
+      if (forcedTargetId) runtime.setForcedFullReason(forcedTargetId, "connection-target", false);
+      forcedTargetId = nextId;
+      if (nextId) runtime.setForcedFullReason(nextId, "connection-target", true);
+    };
+    const releaseForcedReasons = () => {
+      const runtime = useCanvasRuntimeStore.getState();
+      for (const id of forcedParticipants) runtime.setForcedFullReason(id, "connecting", false);
+      forcedParticipants.length = 0;
+      if (forcedTargetId) {
+        runtime.setForcedFullReason(forcedTargetId, "connection-target", false);
+        forcedTargetId = null;
+      }
+    };
     /** 进入拖拽会话（connecting）；与预览束线分离，pointerup 补判时只需状态成对 */
     function enterConnecting() {
       started = true;
+      if (forcedParticipants.length === 0) {
+        const runtime = useCanvasRuntimeStore.getState();
+        for (const id of participantIds) {
+          forcedParticipants.push(id);
+          runtime.setForcedFullReason(id, "connecting", true);
+        }
+      }
       onDragStart();
     }
     function beginDrag(to: { x: number; y: number }) {
@@ -132,8 +158,10 @@ export function useBatchConnectDrag({
       const box = hit ? getNodeBox(hit, byId) : null;
       if (!hit || !box) {
         clearConnectionTilt();
+        setForcedTarget(null);
         return;
       }
+      setForcedTarget(hit.id);
       // 判定与落点同口径：对端在参与集内（拖回选区/自己组成员 = 取消）
       // 或任一参与节点类型不可连都产生空对集 → blocked；已连全重复同样 blocked
       const participants = participantIds.flatMap((id) => {
@@ -158,7 +186,10 @@ export function useBatchConnectDrag({
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onCancel);
       window.removeEventListener("blur", onBlur);
+      window.removeEventListener("pointerout", onPointerOut);
+      window.removeEventListener("keydown", onKeyDown, true);
       clearConnectionTilt();
+      releaseForcedReasons();
       dragRef.current = null;
       // 只有真正开始的拖拽才需要复位 connecting——单击不应触发状态往返
       if (started) onDragEnd();
@@ -246,10 +277,24 @@ export function useBatchConnectDrag({
     // pointerup / pointercancel，按取消处理——批量连线的提交即建边，落点
     // 语义已不可信，与 marquee 的失焦取消一致；不做 resize 式的末帧提交。
     const onBlur = () => cleanupDrag();
+    // 指针移出窗口（无 relatedTarget）且未触发失焦时同样按取消收尾，避免会话悬挂
+    const onPointerOut = (ev: PointerEvent) => {
+      if (ev.relatedTarget === null) cleanupDrag();
+    };
+    // Escape 取消批量连线会话：捕获阶段先于画布键盘守卫处理，避免清空选区或
+    // 让 group 轨道（不依赖选区卸载）在松手时继续建边 / 弹创建菜单
+    function onKeyDown(ev: KeyboardEvent) {
+      if (ev.key !== "Escape" || !dragRef.current) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      cleanupDrag();
+    }
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onCancel);
     window.addEventListener("blur", onBlur);
+    window.addEventListener("pointerout", onPointerOut);
+    window.addEventListener("keydown", onKeyDown, true);
     endSessionRef.current = endSession;
   }
 

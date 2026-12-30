@@ -14,10 +14,8 @@ import {
   RotateRightOutlined,
   SpeedIcon,
   TimelineFilmIcon,
-  UngroupIcon,
   WaveIcon,
 } from "@/components/ui/AppIcon";
-import { ungroupSelectedNodes } from "@/features/canvas/hooks/use-group-operations";
 import {
   AssetStarControl,
   AudioSpeedControl,
@@ -141,13 +139,13 @@ export const NODE_TOOLBAR_COMMANDS: readonly CanvasCommandDefinition[] = [
   {
     id: "node-quick-templates",
     labelKey: "canvas.toolbar.quickTemplates",
-    applicable: (ctx) => isImageVideo(ctx),
+    applicable: (ctx) => isImageVideo(ctx) && ctx.state.hasQuickTemplates,
     render: QuickTemplatesControl,
   },
   {
     id: "node-creation-menu",
     labelKey: "node.creation",
-    applicable: (ctx) => isImageVideo(ctx),
+    applicable: (ctx) => isImageVideo(ctx) && ctx.state.hasPresetMenu,
     render: CreationMenuControl,
   },
   {
@@ -231,7 +229,6 @@ export const NODE_TOOLBAR_COMMANDS: readonly CanvasCommandDefinition[] = [
   {
     id: "media-download",
     labelKey: "common.download",
-    label: (ctx) => ctx.t("common.download"),
     icon: () => <DownloadOutlined />,
     applicable: (ctx) =>
       !audioSpeedMode(ctx) &&
@@ -268,15 +265,6 @@ export const NODE_TOOLBAR_COMMANDS: readonly CanvasCommandDefinition[] = [
     applicable: (ctx) => ctx.nodeType === NODE_TYPE.GROUP,
     render: GroupColorControl,
   },
-  {
-    id: "group-ungroup",
-    labelKey: "common.ungroup",
-    icon: () => <UngroupIcon />,
-    applicable: (ctx) => ctx.nodeType === NODE_TYPE.GROUP,
-    run: () => {
-      ungroupSelectedNodes();
-    },
-  },
 ];
 
 export const NODE_TOOLBAR_PLACEMENTS: readonly CanvasToolPlacement[] = [
@@ -303,6 +291,5 @@ export const NODE_TOOLBAR_PLACEMENTS: readonly CanvasToolPlacement[] = [
   { surface: "node-toolbar", command: "media-fullscreen", category: "export", defaultOrder: 32, defaultVisible: true },
   { surface: "node-toolbar", command: "text-copy", category: "primary", defaultOrder: 10, defaultVisible: true },
   { surface: "node-toolbar", command: "group-color", category: "primary", defaultOrder: 10, defaultVisible: true },
-  { surface: "node-toolbar", command: "layout", category: "primary", defaultOrder: 11, defaultVisible: true },
-  { surface: "node-toolbar", command: "group-ungroup", category: "primary", defaultOrder: 12, defaultVisible: true },
+  { surface: "node-toolbar", command: "layout", category: "primary", defaultOrder: 11, defaultVisible: true, displayLabelKey: "common.layout" },
 ];

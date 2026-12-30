@@ -9,7 +9,7 @@
 "use client";
 
 import { BaseEdge, type ConnectionLineComponentProps,getBezierPath, Position } from "@xyflow/react";
-import { Fragment, useEffect } from "react";
+import { Fragment, useEffect, useRef } from "react";
 
 import { connectionWouldCreate } from "@/features/canvas/shared/connection-rules";
 import { buildNodeIndex } from "@/features/canvas/shared/group-bounds";
@@ -59,6 +59,16 @@ export default function ConnectionFlowLine({
   // 两者皆不满足即复位。
   const fromNodeId = fromNode?.id;
   const toNodeId = toNode?.id;
+  const connectionTargetRef = useRef<string | null>(null);
+  const setConnectionTarget = (nodeId: string | null) => {
+    if (connectionTargetRef.current === nodeId) return;
+    const runtime = useCanvasRuntimeStore.getState();
+    if (connectionTargetRef.current) {
+      runtime.setForcedFullReason(connectionTargetRef.current, "connection-target", false);
+    }
+    connectionTargetRef.current = nodeId;
+    if (nodeId) runtime.setForcedFullReason(nodeId, "connection-target", true);
+  };
   // 反向拖拽：从目标轨道（输入轨）拖出，连接方向与常规相反——悬停节点是未来的源
   const isReverseDrag = fromHandle?.type === "target";
   const pointerX = pointer.x;
@@ -76,6 +86,7 @@ export default function ConnectionFlowLine({
     const sourceType = nodeById.get(fromNodeId ?? "")?.type;
     if (!sourceType) {
       clearConnectionTilt();
+      setConnectionTarget(null);
       return;
     }
     // 磁吸命中：指针已吸到某节点的轨道上，以轨道判定为准（toNode 在 valid/invalid 时都有值）：
@@ -90,6 +101,7 @@ export default function ConnectionFlowLine({
       const box = n ? getNodeBox(n, nodeById) : null;
       if (n && box) {
         const connectable = connectionStatus === "valid" && n.id !== fromNodeId;
+        setConnectionTarget(n.id);
         applyConnectionTilt(
           { id: n.id, box },
           { x: flowX, y: flowY },
@@ -117,6 +129,7 @@ export default function ConnectionFlowLine({
           }
         );
       const box = getNodeBox(hit, nodeById)!;
+      setConnectionTarget(hit.id);
       applyConnectionTilt(
         { id: hit.id, box },
         { x: flowX, y: flowY },
@@ -125,8 +138,24 @@ export default function ConnectionFlowLine({
       return;
     }
     clearConnectionTilt();
+    setConnectionTarget(null);
   }, [fromNodeId, pointerX, pointerY, connectionStatus, toNodeId, isReverseDrag]);
-  useEffect(() => () => clearConnectionTilt(), []);
+  useEffect(() => {
+    const clear = () => {
+      clearConnectionTilt();
+      setConnectionTarget(null);
+    };
+    const onPointerOut = (event: PointerEvent) => {
+      if (event.relatedTarget === null) clear();
+    };
+    window.addEventListener("blur", clear);
+    window.addEventListener("pointerout", onPointerOut);
+    return () => {
+      window.removeEventListener("blur", clear);
+      window.removeEventListener("pointerout", onPointerOut);
+      clear();
+    };
+  }, []);
 
   // 多选扇出的束线预览：发起节点处于多选集合（≥2 非组节点）时，其余选中节点
   // 也各出一根流光线汇到同一终点——与松手「每选中节点建一条边」一致（正向拖拽

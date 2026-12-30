@@ -79,9 +79,9 @@
 
 1.3 Node 渲染器映射：`nodes/canvas-node-types.ts` 继续维护模块级稳定 `CANVAS_NODE_TYPES`（React Flow 节点组件），`nodes/previews` 维护 `NODE_PREVIEW_RENDERERS`；测试断言每个定义的 type / preview 渲染键都有对应渲染器、无多余项。注册表只存静态元数据与工厂，不存组件实例，避免循环依赖和 React Flow `nodeTypes` 引用不稳定。
 
-1.4 创建链路：唯一通用创建动作 `createNodeOfType(type, ctx)` 调 `getNodeDefinition(type).createNode(ctx)` 并经既有 `use-add-node` / 文档 store 写入；创建菜单由 `listCreatableNodeDefinitions()` 按 `displayOrder` 生成，快捷键 / Agent / 资产插入等入口同样调用通用创建动作。新增节点类型 = 新增定义 + 组件映射 + 必要文案，不修改菜单 / 工具条渲染组件。
+1.4 创建链路：唯一通用创建动作 `createNodeOfType(type, ctx)` 调 `getNodeDefinition(type).createNode(ctx)` 并经既有 `use-add-node` / 文档 store 写入；创建菜单由 `listCreatableNodeDefinitions()` 按 `displayOrder` 生成；拖拽连线到空白处的「创建连接节点」菜单由节点定义 `connectionCreateOrder` 过滤排序（保持文本 → 图片 → 视频 → 音频）；快捷键 / Agent / 资产插入等入口同样调用通用创建动作。新增节点类型 = 新增定义 + 组件映射 + 必要文案，不修改菜单 / 工具条渲染组件。
 
-1.5 Handle / 连接：共享 `NodeHandles` 读取定义策略；节点定义与 `node-registry` 连接判定成为唯一连接规则来源，删除 `shared/connection-rules.ts` 的独立规则表并迁移全部调用方；React Flow 校验与节点视觉 Handle 显隐来自同一函数，测试覆盖 upload 源、时间线、导演台及常规类型。
+1.5 Handle / 连接：共享 `NodeHandles` 读取定义策略；节点定义与 `node-registry` 连接判定成为唯一连接规则来源，删除 `shared/connection-rules.ts` 的独立规则表并迁移全部调用方；React Flow 校验与节点视觉 Handle 显隐来自同一函数，测试覆盖 upload 源、时间线、导演台及常规类型。节点类型常量与输入 / 输出能力谓词（`CANVAS_NODE_TYPES` / `acceptsCanvasNodeInput` / `acceptsCanvasNodeOutput` / `isCanvasGroupNode`）由 `shared/canvas-document.ts` 提供，`lib/constants.ts` 与 `builtin-nodes` 委托该共享口径，前后端不保留第二份类型 / 能力判断。
 
 1.6 `lib/constants.ts` 完成收口后只含 lib 内无可替代的纯标识（如 `NODE_TYPE`）；尺寸 / 连接矩阵 / 展示顺序全部由节点注册表提供；节点类型不定义颜色，菜单 / 外壳 / 资源管理器图标统一中性；组节点的用户配色属于文档 `data.color`，不进入类型定义；调用方（含 agent / explorer）同步迁移，不留兼容导出。
 
@@ -123,13 +123,13 @@
 
 ### 3. 用户偏好持久化与自定义界面
 
-3.1 存储：单键 `noxrea-canvas-toolbar-prefs`，值 `{ version: 1, surfaces: { [surface]: { order: string[], hidden: string[] } } }`（键为 placement 偏好 key）。读写集中在 `tool-persistence.ts`：JSON 损坏 / 字段类型错误 / localStorage 不可用（隐私模式、配额）一律回退默认并静默忽略；写入失败不弹通知、不阻断画布，仅本期界面沿用内存值。只接受已注册 placement key。
+3.1 存储：单键 `noxrea-canvas-toolbar-prefs`，值 `{ version: 1, surfaces: { [surface]: { order: string[], hidden: string[], shown: string[] } } }`（键为 placement 偏好 key；`hidden` 为显式隐藏，`shown` 为显式显示，用于覆盖 `defaultVisible: false`）。读写集中在 `tool-persistence.ts`：JSON 损坏 / 字段类型错误 / localStorage 不可用（隐私模式、配额）一律回退默认并静默忽略；写入失败不弹通知、不阻断画布，仅本期界面沿用内存值。只接受已注册 placement key。
 
-3.2 解析偏好：未知 / 已删除 id 忽略；新注册但不在 `order` 的 placement 按默认顺序插入（相对已有顺序按 `defaultOrder` 归并，不追加到用户排序末尾造成突兀）；`hidden` 中的新项默认仍可见；`defaultVisible: false` 且用户未显式设置时隐藏。重置按钮恢复该界面默认。
+3.2 解析偏好：未知 / 已删除 id 忽略；新注册但不在 `order` 的 placement 按默认顺序插入（相对已有顺序按 `defaultOrder` 归并，不追加到用户排序末尾造成突兀）；`hidden` 中的新项默认仍可见；`defaultVisible: false` 且用户未显式设置时隐藏，用户显式设为可见后记入 `shown` 并覆盖默认隐藏。重置按钮恢复该界面默认。
 
 3.3 偏好只影响呈现顺序与显隐：不改变 `applicable` / `disabled` / `danger` 语义；隐藏工具不影响快捷键 / 右键菜单等其他入口（各 placement 偏好独立）；全部工具被隐藏时通过「自定义工具栏」入口恢复（该入口不可隐藏）。
 
-3.4 自定义界面：在画布菜单（canvas 上下文）与画布设置中提供「自定义工具栏」入口，打开对话框按界面页签列出全部 placements（含当前隐藏项）；支持排序（拖动且提供键盘可访问的上下移动等价操作，按项目现有 UI 能力选型）与显隐开关，按分组标题呈现；变更即时生效并持久化，提供「恢复默认」。对话框与注册表解析共用同一份 placement 元数据与偏好 store；不复制第二份命令列表。
+3.4 自定义界面：在画布菜单（canvas 上下文）与画布设置中提供「自定义工具栏」入口，打开对话框按界面页签列出全部 placements（含当前隐藏项），并按实际渲染分区（右键菜单 node / canvas、多选工具条 primary / more）分组展示与移动；支持排序（拖动且提供键盘可访问的上下移动等价操作，按项目现有 UI 能力选型）与显隐开关，按分组标题呈现；placement 可用 `displayLabelKey` 覆盖上下文相关命令文案（如节点工具条的「解组」）；变更即时生效并持久化，提供「恢复默认」。对话框与注册表解析共用同一份 placement 元数据与偏好 store；不复制第二份命令列表。
 
 3.5 跨标签页同步非目标；同设备刷新 / 重新打开后生效。无登录 / 跨设备同步。
 
@@ -189,4 +189,9 @@
   - 2026-12-29 复审修复：CanvasContextMenu 命令端口补齐 `duplicateSelection` / `deleteSelection` / 编组 / 布局端口（此前缺失导致右键菜单「删除」「创建副本」落入 NOOP 无反应），新增右键删除回归测试；同一轮还修复了 RF select 变更过滤已删实体、运行态上传条目消失时同步释放上传重试上下文。
   - 复查清理（2026-12-29）：删除未消费的 `resizable` / `keepAspectRatio` 节点定义字段与 `isNodeResizable` / `shouldKeepAspectRatio` / `setSurfaceHidden` / `getRegisteredPlacements` 死导出；`use-add-node` 改走 `node-defaults.createDefaultNode` 补齐模型默认比例占位尺寸（修复菜单创建空图片/视频节点丢失默认比例）；`group-toggle` 增加 `canGroup`（≥2 节点才显示编组）；修复 `canConnectToInput` 错误使用输入节点而非源节点的输出能力判定；自定义对话框补齐分组标题与 i18n；`registerNodeActionHandler` 收为模块内部。
   - 测试与验证：新增 `web/src/__tests__/features/canvas/registry/node-tool-registry.test.ts`（9 例）；NodeToolbar / SelectionToolbar / CanvasContextMenu / 面板 / 节点动作 / 注册表 / 架构测试通过；最终 web 全量 Vitest 421 文件 / 4297 用例通过（4 workers 串行任务内执行）、typecheck 通过、变更文件 ESLint 通过；真实浏览器在既有 172 节点画布验证选中节点工具条渲染与「信息」命令打开检查器；未提交。
+  - 2026-12-30 复审修复：解组保留原选中非组节点；导演台连接策略 `acceptsInput` 为 false（预览外壳不再出现虚假输入轨）；无目录时快捷模板 / 创建预设命令 `applicable=false`（消除空控件与相邻分隔符）；右键菜单整理 / 适应屏幕归入视图分组；`defaultVisible: false` 支持显式显示（`shown`）；自定义对话框按实际渲染分区（右键 scope、多选主/更多）移动；合并组解组命令为共享 `group-toggle`；连接创建菜单与 Agent 节点创建工厂改由注册表派生；组节点创建尺寸使用定义默认值；工具条子菜单布局关闭动画抑制、控件显示名、未使用端口 / 导出与过时注释清理；补充回归测试。
   - 2026-12-30 预览走查（拦截保存）：空白画布双击空白处打开创建菜单（导演台 / 图片 / 视频 / 文本 / 音频 / 时间线），选择文本 / 图片可创建节点；既有 77 节点画布选中图片节点后节点工具条渲染注册表命令（信息 / 全景 / 裁剪 / 标注 / 多角度 / 打光 / 反推提示词 / 下载 / 预览），点击「信息」打开检查器；节点右键菜单含复制节点 / 复制图片 / 创建副本 / 粘贴 / 删除，「删除」「创建副本」均生效；画布右键菜单含上传 / 粘贴 / 全选 / 整理画布 / 适应屏幕 / 撤销 / 重做 / 自定义工具栏；自定义工具栏对话框四页签（节点工具条 / 多选工具条 / 右键菜单 / 画布控制条）可切换显隐并写入 `noxrea-canvas-toolbar-prefs`，恢复默认后回默认；账号设置菜单含「自定义工具栏」入口；缩放百分比菜单（放大 / 缩小 / 适应屏幕 / 缩放到 50% / 缩放到 100%）与多选工具条（更多操作）由注册表渲染；资源管理器节点图标为中性色、无类型色；组节点 `data.color` 保留。按用户 2026-12-30 指示状态改为已实现（代码仍在工作区未提交）。
+  - 2026-12-30 根因改造：节点类型常量与输入 / 输出能力谓词收敛到 `shared/canvas-document.ts`，web `NODE_TYPE` 与节点注册表连接策略委托共享实现；`renderProfile` 成本权重按渐进渲染基准校准（文本 6/1、图片 2/1、视频 2/1、音频 2/0.5、导演台 1/0.5、时间线 1/0.5，详见 [canvas-progressive-node-mounting.md](canvas-progressive-node-mounting.md) 规则 4.1）。
+  - 2026-12-30 二次复审修复：Agent `create_node` 工具 kind 枚举移除 `group`（与「空组即删」不变量冲突：agent 无法给新组挂成员，空组在保存 / 加载规范化时被清理；编组统一经选区编组动作创建），服务端 definitions 与前端 executors 同步移除并保持一致性测试通过。
+  - 2026-12-30 三次复审根因修复：Agent 系统提示移除「编组节点」创建能力并说明编组由用户选区操作完成；`delete_nodes` 描述改为删除组连带删除全部成员；自定义工具栏按实际渲染分区展示并加分区标题，placement 支持 `displayLabelKey`（节点工具条组命令显示「解组」、多选工具条显示「编组 / 解组」）；节点工具条仅在图片 / 视频节点启用快捷模板 / 创建预设查询；连线创建菜单以节点定义 `connectionCreateOrder` 保持既有顺序；新增一致性测试锁定提示 / 工具描述。 连线创建后的新节点工厂统一经节点注册表 `createDefaultNode`（移除连接 hook 的按类型 switch），布局命令组判断使用 `NODE_TYPE.GROUP` 常量；连线创建菜单按参与节点实际输入能力（含 upload 素材不可作 target）门控输入方向选项；`useAddNode` 移除不可达的 `group` kind（空组即删）。
+  - 2026-12-30 四次复审根因修复：持久化偏好通过 registry 注入的 placement key 白名单过滤加载 / 写入 / 清理未知与已删除 key；批量连线拖拽在捕获阶段监听 Escape 取消会话，组轨道拖拽不再依赖清空选区卸载；替换上传把图片 / 视频 source 切为 upload 时同事务移除入边，实时文档与规范保存 / 服务端裁剪一致。

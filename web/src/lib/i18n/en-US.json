@@ -16,6 +16,7 @@
     "moreActions": "More actions",
     "group": "Group",
     "ungroup": "Ungroup",
+    "groupOrUngroup": "Group / Ungroup",
     "layout": "Layout",
     "organize": "Organize",
     "smartLayoutLimit": "Smart layout is unavailable above {{limit}} layout units",
@@ -145,11 +146,22 @@
     "toolbar": {
       "customize": "Customize Toolbar",
       "customizeDescription": "Adjust the order and visibility of toolbar and menu items (saved on this device only)",
+      "control": {
+        "minimap": "Minimap",
+        "snap": "Snap",
+        "zoom": "Zoom"
+      },
       "quickTemplates": "Quick Templates",
       "reset": "Reset to Default",
       "moveUp": "Move Up",
       "moveDown": "Move Down",
       "toggleVisibility": "Show or hide",
+      "partition": {
+        "primary": "Primary",
+        "more": "More menu",
+        "node": "Node context menu",
+        "canvas": "Canvas context menu"
+      },
       "category": {
         "ai": "AI",
         "clipboard": "Clipboard",

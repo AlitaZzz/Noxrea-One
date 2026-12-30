@@ -20,7 +20,7 @@ export function closeToolbarCustomizer(): void {
   emit();
 }
 
-export function isToolbarCustomizerOpen(): boolean {
+function isToolbarCustomizerOpen(): boolean {
   return open;
 }
 

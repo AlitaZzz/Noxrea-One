@@ -12,6 +12,8 @@ const PREFS_VERSION = 1;
 export interface SurfacePrefs {
   order: string[];
   hidden: string[];
+  /** 用户显式设为可见的 key（覆盖 defaultVisible: false 的默认隐藏） */
+  shown: string[];
 }
 
 export interface ToolPrefsState {
@@ -22,6 +24,12 @@ export interface ToolPrefsState {
 type Listener = () => void;
 const listeners = new Set<Listener>();
 let state: ToolPrefsState = loadPrefs();
+/** 已注册 placement key 白名单：registry 初始化时注入；null 表示尚未注册（加载阶段不过滤） */
+let registeredKeys: ReadonlySet<string> | null = null;
+
+function knownKey(key: string): boolean {
+  return registeredKeys === null || registeredKeys.has(key);
+}
 
 function emptyPrefs(): ToolPrefsState {
   return { version: PREFS_VERSION, surfaces: {} };
@@ -29,14 +37,52 @@ function emptyPrefs(): ToolPrefsState {
 
 function sanitizeSurface(value: unknown): SurfacePrefs | null {
   if (typeof value !== "object" || value === null) return null;
-  const raw = value as { order?: unknown; hidden?: unknown };
+  const raw = value as { order?: unknown; hidden?: unknown; shown?: unknown };
   const order = Array.isArray(raw.order)
-    ? raw.order.filter((id): id is string => typeof id === "string")
+    ? raw.order.filter((id): id is string => typeof id === "string" && knownKey(id))
     : [];
   const hidden = Array.isArray(raw.hidden)
-    ? [...new Set(raw.hidden.filter((id): id is string => typeof id === "string"))]
+    ? [...new Set(raw.hidden.filter((id): id is string => typeof id === "string" && knownKey(id)))]
     : [];
-  return { order: [...new Set(order)], hidden };
+  const shown = Array.isArray(raw.shown)
+    ? [...new Set(raw.shown.filter((id): id is string => typeof id === "string" && knownKey(id)))]
+    : [];
+  return { order: [...new Set(order)], hidden, shown };
+}
+
+/** registry 初始化完成后注入白名单，并清理本地已持久化的未知 / 已删除 placement key。 */
+export function setRegisteredPlacementKeys(keys: Iterable<string>): void {
+  registeredKeys = new Set(keys);
+  const surfaces: ToolPrefsState["surfaces"] = {};
+  let changed = false;
+  for (const [surface, prefs] of Object.entries(state.surfaces)) {
+    if (!prefs) continue;
+    const filtered: SurfacePrefs = {
+      order: prefs.order.filter(knownKey),
+      hidden: prefs.hidden.filter(knownKey),
+      shown: prefs.shown.filter(knownKey),
+    };
+    if (
+      filtered.order.length !== prefs.order.length ||
+      filtered.hidden.length !== prefs.hidden.length ||
+      filtered.shown.length !== prefs.shown.length
+    ) {
+      changed = true;
+    }
+    if (filtered.order.length > 0 || filtered.hidden.length > 0 || filtered.shown.length > 0) {
+      surfaces[surface as CanvasSurface] = filtered;
+    } else if (
+      prefs.order.length > 0 ||
+      prefs.hidden.length > 0 ||
+      prefs.shown.length > 0
+    ) {
+      changed = true;
+    }
+  }
+  if (changed) {
+    state = { version: PREFS_VERSION, surfaces };
+    savePrefs(state);
+  }
 }
 
 function sanitizePrefs(value: unknown): ToolPrefsState {
@@ -79,11 +125,11 @@ function emit(next: ToolPrefsState): void {
   for (const listener of listeners) listener();
 }
 
-export function getToolPrefs(): ToolPrefsState {
+function getToolPrefs(): ToolPrefsState {
   return state;
 }
 
-export function subscribeToolPrefs(listener: Listener): () => void {
+function subscribeToolPrefs(listener: Listener): () => void {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
@@ -95,7 +141,7 @@ export function useToolPrefs(): ToolPrefsState {
 }
 
 function updateSurface(surface: CanvasSurface, updater: (current: SurfacePrefs) => SurfacePrefs): void {
-  const current = state.surfaces[surface] ?? { order: [], hidden: [] };
+  const current = state.surfaces[surface] ?? { order: [], hidden: [], shown: [] };
   emit({
     version: PREFS_VERSION,
     surfaces: { ...state.surfaces, [surface]: updater(current) },
@@ -104,15 +150,22 @@ function updateSurface(surface: CanvasSurface, updater: (current: SurfacePrefs) 
 
 /** 当前界面生效顺序（已注册的可见 / 隐藏键）；隐藏由 resolveSurface 应用。 */
 export function setSurfaceOrder(surface: CanvasSurface, order: string[]): void {
-  updateSurface(surface, (current) => ({ ...current, order }));
+  updateSurface(surface, (current) => ({ ...current, order: order.filter(knownKey) }));
 }
 
 export function setPlacementHidden(surface: CanvasSurface, key: string, hidden: boolean): void {
+  if (!knownKey(key)) return;
   updateSurface(surface, (current) => {
-    const next = new Set(current.hidden);
-    if (hidden) next.add(key);
-    else next.delete(key);
-    return { ...current, hidden: [...next] };
+    const nextHidden = new Set(current.hidden);
+    const nextShown = new Set(current.shown);
+    if (hidden) {
+      nextHidden.add(key);
+      nextShown.delete(key);
+    } else {
+      nextHidden.delete(key);
+      nextShown.add(key);
+    }
+    return { ...current, hidden: [...nextHidden], shown: [...nextShown] };
   });
 }
 
@@ -154,7 +207,9 @@ export function resolveOrderedPlacements(
 export function isPlacementHidden(surface: CanvasSurface, placement: CanvasToolPlacement): boolean {
   if (placement.required) return false;
   const prefs = state.surfaces[surface];
-  if (prefs?.hidden.includes(placementKey(placement))) return true;
+  const key = placementKey(placement);
+  if (prefs?.hidden.includes(key)) return true;
+  if (prefs?.shown.includes(key)) return false;
   return !placement.defaultVisible;
 }
 

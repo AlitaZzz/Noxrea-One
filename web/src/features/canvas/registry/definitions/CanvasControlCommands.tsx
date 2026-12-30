@@ -11,10 +11,10 @@ import type { CanvasCommandDefinition, CanvasToolPlacement } from "../command-de
 
 export const CANVAS_CONTROL_COMMANDS: readonly CanvasCommandDefinition[] = [
   { id: "panel-toggle", labelKey: "canvas.panel", render: PanelToggleControl },
-  { id: "minimap-toggle", labelKey: "canvas.minimap.show", render: MinimapToggleControl },
-  { id: "snap-toggle", labelKey: "canvas.snap.on", render: SnapToggleControl },
+  { id: "minimap-toggle", labelKey: "canvas.toolbar.control.minimap", render: MinimapToggleControl },
+  { id: "snap-toggle", labelKey: "canvas.toolbar.control.snap", render: SnapToggleControl },
   { id: "assets-button", labelKey: "common.assets", render: AssetsButtonControl },
-  { id: "zoom-controls", labelKey: "canvas.zoom.in", render: ZoomControlsControl },
+  { id: "zoom-controls", labelKey: "canvas.toolbar.control.zoom", render: ZoomControlsControl },
 ];
 
 export const CANVAS_CONTROL_PLACEMENTS: readonly CanvasToolPlacement[] = [

@@ -31,6 +31,11 @@ import {
 import { nodeHasContent } from "@/features/canvas/registry/node-registry";
 import { useToolPrefs } from "@/features/canvas/registry/tool-persistence";
 import { type ResolvedTool,resolveSurface } from "@/features/canvas/registry/tool-registry";
+import {
+  hasPromptMenuEntries,
+  usePromptTemplateCatalog,
+  useToolbarQuickTemplates,
+} from "@/features/canvas/shared/prompt-presets";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import type { AnyNode } from "@/features/canvas/types";
 import { NODE_TYPE } from "@/lib/constants";
@@ -48,7 +53,7 @@ interface NodeToolbarProps {
   dismissSignal: number;
 }
 
-function renderSubmenuItems(items: CanvasCommandMenuItem[]) {
+function renderSubmenuItems(items: CanvasCommandMenuItem[], onBeforeSelect?: () => void) {
   return items.map((item) => {
     if (item.type === "divider") {
       return <DropdownMenuSeparator key={item.key} />;
@@ -68,7 +73,10 @@ function renderSubmenuItems(items: CanvasCommandMenuItem[]) {
         key={item.key}
         disabled={item.disabled}
         variant={item.danger ? "destructive" : "default"}
-        onSelect={() => item.onSelect?.()}
+        onSelect={() => {
+          onBeforeSelect?.();
+          item.onSelect?.();
+        }}
       >
         {item.icon}
         {item.label}
@@ -80,6 +88,7 @@ function renderSubmenuItems(items: CanvasCommandMenuItem[]) {
 /** 图标触发器的下拉子菜单命令（如组内布局）。 */
 function ToolbarSubmenuButton({ tool, ctx }: { tool: ResolvedTool; ctx: CanvasCommandContext }) {
   const [open, setOpen] = useState(false);
+  const [closeInstant, setCloseInstant] = useState(false);
   const previous = useRef(ctx.state.dismissSignal);
   const [preserveFocusOnDismiss, setPreserveFocusOnDismiss] = useState(false);
   useEffect(() => {
@@ -92,7 +101,10 @@ function ToolbarSubmenuButton({ tool, ctx }: { tool: ResolvedTool; ctx: CanvasCo
     <DropdownMenu
       open={open}
       onOpenChange={(next) => {
-        if (next) setPreserveFocusOnDismiss(false);
+        if (next) {
+          setPreserveFocusOnDismiss(false);
+          setCloseInstant(false);
+        }
         setOpen(next);
       }}
     >
@@ -106,8 +118,13 @@ function ToolbarSubmenuButton({ tool, ctx }: { tool: ResolvedTool; ctx: CanvasCo
         </TooltipTrigger>
         <TooltipContent>{tool.label}</TooltipContent>
       </Tooltip>
-      <DropdownMenuContent side="bottom" align="center" restoreFocus={!preserveFocusOnDismiss}>
-        {tool.children ? renderSubmenuItems(tool.children) : null}
+      <DropdownMenuContent
+        side="bottom"
+        align="center"
+        restoreFocus={!preserveFocusOnDismiss}
+        closeAnimation={!closeInstant}
+      >
+        {tool.children ? renderSubmenuItems(tool.children, () => setCloseInstant(true)) : null}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -128,6 +145,16 @@ function NodeToolbar({
   const { t } = useTranslation();
   // 订阅偏好版本，排序 / 显隐变化立即反映到工具条
   useToolPrefs();
+  const isImage = nodeType === NODE_TYPE.IMAGE;
+  const isImageVideo = isImage || nodeType === NODE_TYPE.VIDEO;
+  const { data: quickTemplates = [] } = useToolbarQuickTemplates(
+    isImage ? "image-node-toolbar" : "video-node-toolbar",
+    isImageVideo,
+  );
+  const { data: presetCatalog } = usePromptTemplateCatalog(
+    isImage ? "image-preset-menu" : "video-preset-menu",
+    isImageVideo,
+  );
   const { assetSrc, videoHasAudio, textContent, groupColor, timelineRaw } = useCanvasStore(
     useShallow((s) => {
       const data = s.nodes.find((n) => n.id === nodeId)?.data as
@@ -196,7 +223,7 @@ function NodeToolbar({
       node,
       nodeType,
       state: {
-        hasGroup: false,
+        hasGroup: nodeType === NODE_TYPE.GROUP,
         canLayout: false,
         smartLayoutDisabled: false,
         tidyDisabled: false,
@@ -211,6 +238,8 @@ function NodeToolbar({
         speedMode,
         dismissSignal,
         editableKey,
+        hasQuickTemplates: isImageVideo && quickTemplates.length > 0,
+        hasPresetMenu: isImageVideo && hasPromptMenuEntries(presetCatalog),
       },
       ports: {
         ...NOOP_COMMAND_PORTS,
@@ -233,6 +262,9 @@ function NodeToolbar({
       speedMode,
       dismissSignal,
       editableKey,
+      isImageVideo,
+      quickTemplates.length,
+      presetCatalog,
       onShowInspector,
       onOpenFrameStrip,
       onOpenClipStrip,

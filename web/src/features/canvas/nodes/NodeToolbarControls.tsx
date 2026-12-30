@@ -428,7 +428,7 @@ function GroupColorPicker({ nodeId, current }: { nodeId: string; current: string
     (key: string) => {
       useCanvasStore.getState().updateNodeVisual(nodeId, {
         data: { color: key },
-        forceHistory: true,
+        history: { kind: "step" },
         saveIntent: "immediate",
       });
     },
@@ -513,12 +513,7 @@ export function GroupColorControl({ ctx }: CanvasCommandControlProps) {
 
 export function AudioSpeedControl({ ctx }: CanvasCommandControlProps) {
   const [draft, setDraft] = useState(1);
-  const [previousSpeedMode, setPreviousSpeedMode] = useState(ctx.state.speedMode);
   const nodeId = ctx.node?.id ?? "";
-  if (previousSpeedMode !== ctx.state.speedMode) {
-    setPreviousSpeedMode(ctx.state.speedMode);
-    setDraft(1);
-  }
   return (
     <AudioSpeedPanel
       speed={draft}

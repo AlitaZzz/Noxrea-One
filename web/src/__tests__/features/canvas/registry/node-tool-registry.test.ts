@@ -12,7 +12,6 @@ import {
 } from "@/features/canvas/registry/command-definition";
 import {
   canConnect,
-  canConnectToInput,
   createNodeOfType,
   getNodeDefinition,
   getNodeGenerationKind,
@@ -27,7 +26,12 @@ import {
   setSurfaceOrder,
   TOOL_PREFS_STORAGE_KEY,
 } from "@/features/canvas/registry/tool-persistence";
-import { getPlacementsForSurface, resolveSurface } from "@/features/canvas/registry/tool-registry";
+import {
+  commandDisplayLabel,
+  getCanvasCommand,
+  getPlacementsForSurface,
+  resolveSurface,
+} from "@/features/canvas/registry/tool-registry";
 import { NODE_TYPE } from "@/lib/constants";
 
 function context(
@@ -77,13 +81,29 @@ describe("node-registry", () => {
     expect(getNodeDefinition(NODE_TYPE.IMAGE)?.hasContent({ data: { src: "" } } as never)).toBe(false);
     expect(getNodeDefinition(NODE_TYPE.TEXT)?.hasContent({ data: { plainText: " x " } } as never)).toBe(true);
     expect(getNodeDefinition(NODE_TYPE.TIMELINE)?.connection.acceptsInput(NODE_TYPE.TIMELINE, undefined)).toBe(false);
+    expect(getNodeDefinition(NODE_TYPE.DIRECTOR)?.connection.acceptsInput(NODE_TYPE.DIRECTOR, undefined)).toBe(false);
     expect(getNodeDefinition(NODE_TYPE.IMAGE)?.connection.acceptsInput(NODE_TYPE.IMAGE, "upload")).toBe(false);
     expect(getNodeDefinition(NODE_TYPE.IMAGE)?.connection.outputTypes).toContain(NODE_TYPE.VIDEO);
     expect(getNodeDefinition(NODE_TYPE.IMAGE)?.connection.outputTypes).not.toContain(NODE_TYPE.AUDIO);
     expect(canConnect(NODE_TYPE.TEXT, NODE_TYPE.IMAGE)).toBe(true);
-    expect(canConnectToInput(NODE_TYPE.IMAGE, NODE_TYPE.TEXT)).toBe(true);
-    expect(canConnectToInput(NODE_TYPE.TEXT, NODE_TYPE.TIMELINE)).toBe(false);
-    expect(canConnectToInput("unknown", NODE_TYPE.TEXT)).toBe(false);
+    expect(canConnect(NODE_TYPE.TEXT, NODE_TYPE.TEXT)).toBe(true);
+    expect(canConnect(NODE_TYPE.TIMELINE, NODE_TYPE.TEXT)).toBe(false);
+    expect(canConnect(NODE_TYPE.TEXT, "unknown")).toBe(false);
+    // 组节点不具输入 / 输出连接能力（批量轨道绕过边系统）
+    expect(getNodeDefinition(NODE_TYPE.GROUP)?.connection.acceptsInput(NODE_TYPE.GROUP, undefined)).toBe(false);
+    expect(getNodeDefinition(NODE_TYPE.GROUP)?.connection.acceptsOutput(NODE_TYPE.GROUP)).toBe(false);
+    expect(getNodeDefinition(NODE_TYPE.GROUP)?.connection.outputTypes).toEqual([]);
+    // 连线创建菜单顺序保持既有文本 → 图片 → 视频 → 音频
+    const connectionOrder = listNodeDefinitions()
+      .filter((d) => d.connectionCreateOrder !== undefined)
+      .sort((a, b) => (a.connectionCreateOrder ?? 0) - (b.connectionCreateOrder ?? 0))
+      .map((d) => d.type);
+    expect(connectionOrder).toEqual([
+      NODE_TYPE.TEXT,
+      NODE_TYPE.IMAGE,
+      NODE_TYPE.VIDEO,
+      NODE_TYPE.AUDIO,
+    ]);
   });
 });
 
@@ -95,7 +115,7 @@ describe("tool registry resolution", () => {
       context("node-toolbar", {
         node,
         nodeType: NODE_TYPE.IMAGE,
-        state: { ...EMPTY_COMMAND_STATE, editableKey: null },
+        state: { ...EMPTY_COMMAND_STATE, editableKey: null, hasQuickTemplates: true, hasPresetMenu: true },
       }),
     );
     const ids = tools.map((tool) => tool.command.id);
@@ -104,6 +124,20 @@ describe("tool registry resolution", () => {
     expect(ids).not.toContain("video-capture-menu");
     expect(ids.indexOf("node-info")).toBeLessThan(ids.indexOf("image-panorama"));
     expect(ids.indexOf("image-grid-split")).toBeLessThan(ids.indexOf("image-angle"));
+  });
+
+  it("自定义工具栏展示名按 placement 覆盖上下文相关命令文案", () => {
+    const nodeToolbarGroup = getPlacementsForSurface("node-toolbar").find(
+      (placement) => placement.command === "group-toggle",
+    );
+    const selectionGroup = getPlacementsForSurface("selection-toolbar").find(
+      (placement) => placement.command === "group-toggle",
+    );
+    const t = (key: string) => key;
+    const command = getCanvasCommand("group-toggle")!;
+    expect(commandDisplayLabel(command, t, nodeToolbarGroup)).toBe("common.ungroup");
+    expect(commandDisplayLabel(command, t, selectionGroup)).toBe("common.groupOrUngroup");
+    expect(commandDisplayLabel(command, t)).toBe("common.group");
   });
 
   it("右键菜单按 scope 隔离：canvas 不出现节点编辑命令，node 不出现画布历史命令", () => {
@@ -200,11 +234,34 @@ describe("tool persistence", () => {
   });
 
   it("版本不匹配的偏好回退默认，未知 id 被忽略", () => {
-    resetToolPrefsForTests({ version: 99, surfaces: { "node-toolbar": { order: ["x"], hidden: ["x"] } } });
+    resetToolPrefsForTests({
+      version: 99,
+      surfaces: { "node-toolbar": { order: ["x"], hidden: ["x"], shown: [] } },
+    });
     expect(resolveSurface("canvas-controls", context("canvas-controls"))).toHaveLength(5);
     setSurfaceOrder("canvas-controls", ["ghost"]);
     expect(
       resolveSurface("canvas-controls", context("canvas-controls")).map((t) => t.command.id),
     ).toEqual(["panel-toggle", "minimap-toggle", "snap-toggle", "assets-button", "zoom-controls"]);
+    setPlacementHidden("canvas-controls", "canvas-controls:ghost", true);
+    expect(localStorage.getItem(TOOL_PREFS_STORAGE_KEY) ?? "").not.toContain("ghost");
+  });
+});
+
+
+describe("placement 默认隐藏与显式显示", () => {
+  it("defaultVisible:false 未设置时隐藏；用户显式显示后可覆盖默认隐藏", () => {
+    const placement = {
+      surface: "node-toolbar" as const,
+      command: "node-info",
+      category: "primary",
+      defaultOrder: 99,
+      defaultVisible: false,
+    };
+    expect(isPlacementHidden("node-toolbar", placement)).toBe(true);
+    setPlacementHidden("node-toolbar", "node-toolbar:node-info", false);
+    expect(isPlacementHidden("node-toolbar", placement)).toBe(false);
+    setPlacementHidden("node-toolbar", "node-toolbar:node-info", true);
+    expect(isPlacementHidden("node-toolbar", placement)).toBe(true);
   });
 });

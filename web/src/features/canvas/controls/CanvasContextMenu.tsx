@@ -24,11 +24,6 @@ import { useAppFeedback } from "@/components/ui/use-app-feedback";
 import { type AddNodeType,useAddNode } from "@/features/canvas/hooks/use-add-node";
 import { useCopySelectionSnapshot } from "@/features/canvas/hooks/use-canvas-clipboard-feedback";
 import { useCanvasCombinedSelector } from "@/features/canvas/hooks/use-canvas-derived";
-import {
-  arrangeGroupLayout,
-  groupSelectedNodes,
-  ungroupSelectedNodes,
-} from "@/features/canvas/hooks/use-group-operations";
 import { type CanvasCommandContext,NOOP_COMMAND_PORTS } from "@/features/canvas/registry/command-definition";
 import {
   getNodeDefinition,
@@ -38,7 +33,6 @@ import { getNodeTypeIcon } from "@/features/canvas/registry/NodeDisplay";
 import { useToolPrefs } from "@/features/canvas/registry/tool-persistence";
 import { type ResolvedTool,resolveSurface } from "@/features/canvas/registry/tool-registry";
 import {
-  arrangeSelection,
   copyImageSrcToClipboard,
   deleteSelection,
   duplicateSelection,
@@ -52,6 +46,7 @@ import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { useContextMenuStore } from "@/features/canvas/stores/context-menu-store";
 import { selectCanRedo, selectCanUndo, useHistoryStore } from "@/features/canvas/stores/history-store";
 import { createNodesFromFiles, pickFiles } from "@/features/canvas/upload";
+import { NODE_TYPE } from "@/lib/constants";
 import { MOD_KEY } from "@/lib/platform";
 
 interface Props {
@@ -158,7 +153,7 @@ function CanvasContextMenu(props: Props) {
   );
   const singleImageSrc = useCanvasCombinedSelector((state, selectedNodeIds) => {
     const sel = state.nodes.filter((n) => selectedNodeIds.has(n.id));
-    if (sel.length !== 1 || sel[0].type !== "image-node") return null;
+    if (sel.length !== 1 || sel[0].type !== NODE_TYPE.IMAGE) return null;
     return (sel[0].data as { src?: string }).src || null;
   });
 
@@ -218,18 +213,15 @@ function CanvasContextMenu(props: Props) {
       speedMode: false,
       dismissSignal: 0,
       editableKey: null,
+      hasQuickTemplates: false,
+      hasPresetMenu: false,
     },
     ports: {
       ...NOOP_COMMAND_PORTS,
-      createNodeAt,
       copySelection,
       copyImage: handleCopyImage,
       duplicateSelection,
       deleteSelection,
-      groupSelection: groupSelectedNodes,
-      ungroupSelection: ungroupSelectedNodes,
-      arrangeSelection,
-      arrangeGroupLayout,
       paste: handleMenuPaste,
       upload: handleUpload,
       tidyCanvas: props.onTidy,

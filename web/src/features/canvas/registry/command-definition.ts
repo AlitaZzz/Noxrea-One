@@ -19,7 +19,6 @@ export interface CanvasCommandPorts {
   openLighting: (nodeId: string) => void;
   setGridOpen: (nodeId: string, open: boolean) => void;
   setAudioSpeedMode: (nodeId: string, active: boolean) => void;
-  createNodeAt: (type: string) => void;
   copySelection: () => void;
   copyImage: (src: string) => void;
   duplicateSelection: () => void;
@@ -42,7 +41,6 @@ export const NOOP_COMMAND_PORTS: CanvasCommandPorts = {
   openLighting: () => {},
   setGridOpen: () => {},
   setAudioSpeedMode: () => {},
-  createNodeAt: () => {},
   copySelection: () => {},
   copyImage: () => {},
   duplicateSelection: () => {},
@@ -81,6 +79,9 @@ export interface CanvasCommandState {
   dismissSignal: number;
   /** 节点工具条：节点是否处于可编辑媒体形态（存储 key） */
   editableKey: string | null;
+  /** 节点工具条：当前节点类型是否有可展示的快捷模板 / 创建预设 */
+  hasQuickTemplates: boolean;
+  hasPresetMenu: boolean;
 }
 
 export const EMPTY_COMMAND_STATE: CanvasCommandState = {
@@ -99,6 +100,8 @@ export const EMPTY_COMMAND_STATE: CanvasCommandState = {
   speedMode: false,
   dismissSignal: 0,
   editableKey: null,
+  hasQuickTemplates: false,
+  hasPresetMenu: false,
 };
 
 export interface CanvasCommandContext {
@@ -158,6 +161,8 @@ export interface CanvasToolPlacement {
   scope?: ContextMenuKind;
   /** 必需入口（不可隐藏）：自定义工具栏入口使用 */
   required?: boolean;
+  /** 自定义工具栏中的展示文案覆盖（命令文案随上下文变化时使用） */
+  displayLabelKey?: string;
 }
 
 export function placementKey(placement: CanvasToolPlacement): string {

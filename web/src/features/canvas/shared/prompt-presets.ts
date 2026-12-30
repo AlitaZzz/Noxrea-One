@@ -170,17 +170,19 @@ export async function preloadCanvasPromptTemplates(queryClient: QueryClient): Pr
  * 指定预设菜单入口的菜单投影（分组 + 条目）：生成面板与节点工具栏「创作」菜单
  * 分别订阅 image-preset-menu / video-preset-menu；令牌展开与快捷按钮走全量目录。
  */
-export function usePromptTemplateCatalog(surface: PromptMenuSurface) {
+export function usePromptTemplateCatalog(surface: PromptMenuSurface, enabled = true) {
   return useQuery({
     ...promptTemplatesQueryOptions(),
+    enabled,
     select: MENU_SELECTORS[surface],
   });
 }
 
 /** 指定工具栏入口的快捷按钮条目列表（全部已投放模板，按目录顺序） */
-export function useToolbarQuickTemplates(surface: PromptToolbarSurface) {
+export function useToolbarQuickTemplates(surface: PromptToolbarSurface, enabled = true) {
   return useQuery({
     ...promptTemplatesQueryOptions(),
+    enabled,
     select: QUICK_TOOLBAR_SELECTORS[surface],
   });
 }
