@@ -50,8 +50,12 @@ const EMPTY_DOC = {
   snapEnabled: false,
 };
 
-function okResponse(revision: number, mutationId = "m"): Response {
+function okResponse(revision: number, mutationId: string): Response {
   return new Response(JSON.stringify({ code: 0, data: { revision, mutationId } }), { status: 200 });
+}
+
+function mutationIdOf(raw: unknown): string {
+  return (JSON.parse(String(raw)) as { mutationId: string }).mutationId;
 }
 
 function errorResponse(
@@ -88,8 +92,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   journal.resetJournalMock();
   mocks.revision = 7;
-  mocks.saveProjectOperationsRaw.mockImplementation(async () =>
-    okResponse((mocks.revision ?? 1) + 1),
+  mocks.saveProjectOperationsRaw.mockImplementation(async (_id, raw) =>
+    okResponse((mocks.revision ?? 1) + 1, mutationIdOf(raw)),
   );
   changeSession("user-1");
   useCanvasRuntimeStore.getState().resetRuntime();
@@ -262,11 +266,11 @@ describe("operations 增量保存", () => {
   it("写前落盘（write-ahead）：请求发出时本地记录已含 pending；确认后删除记录", async () => {
     await adopt("p1", { nodes: [textNode("n1")] });
     let during: Array<{ pending: { mutationId: string; operations: unknown[] } | null }> = [];
-    mocks.saveProjectOperationsRaw.mockImplementation(async () => {
+    mocks.saveProjectOperationsRaw.mockImplementation(async (_id, raw) => {
       during = [...journal.journalRecords.values()].map((record) => ({
         pending: record.pending ? { mutationId: record.pending.mutationId, operations: record.pending.operations } : null,
       }));
-      return okResponse(8);
+      return okResponse(8, mutationIdOf(raw));
     });
 
     useCanvasStore.setState({ nodes: [textNode("n1", "x")] });
@@ -310,7 +314,7 @@ describe("失败重试与错误分流", () => {
     const bodies: string[] = [];
     mocks.saveProjectOperationsRaw.mockImplementation(async (_id: unknown, raw: unknown) => {
       bodies.push(raw as string);
-      return okResponse(8);
+      return okResponse(8, mutationIdOf(raw));
     });
 
     useCanvasStore.setState({ nodes: [textNode("n1", "changed")] });
@@ -647,7 +651,9 @@ describe("补充回归", () => {
       }
 
       // online 事件重置退避并立即重试
-      mocks.saveProjectOperationsRaw.mockResolvedValueOnce(okResponse(8));
+      mocks.saveProjectOperationsRaw.mockImplementationOnce(async (_id, raw) =>
+        okResponse(8, mutationIdOf(raw)),
+      );
       window.dispatchEvent(new Event("online"));
       await flush();
       expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(8);
@@ -656,5 +662,29 @@ describe("补充回归", () => {
     } finally {
       randomSpy.mockRestore();
     }
+  });
+});
+
+
+describe("响应协议校验（mutationId 回显）", () => {
+  it("响应 mutationId 与请求不一致：按协议异常重试，不推进基线也不清除 pending", async () => {
+    await adopt("p1", { nodes: [textNode("n1")] });
+    mocks.saveProjectOperationsRaw.mockResolvedValueOnce(okResponse(8, "m-wrong-0000"));
+
+    useCanvasStore.setState({ nodes: [textNode("n1", "x")] });
+    saveManager.markDirtyImmediate();
+    await vi.advanceTimersByTimeAsync(100);
+    await flush();
+
+    expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(1);
+    expect(saveManager.getSavePhase()).toBe("unsaved");
+    expect(mocks.revision).toBe(7);
+    expect(journal.journalRecords.get("user-1:p1")?.pending).not.toBeNull();
+
+    await vi.advanceTimersByTimeAsync(3000);
+    await flush();
+    expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(2);
+    expect(saveManager.getSavePhase()).toBe("saved");
+    expect(mocks.revision).toBe(8);
   });
 });

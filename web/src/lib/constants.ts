@@ -7,12 +7,13 @@
  */
 // 这些纯类型下沉在 lib/types/*，避免 lib 层反向依赖 features（架构分层约束）
 import { ASSET_TYPES, type AssetType } from "@leosa/shared/asset";
+import { CANVAS_DOCUMENT_DEFAULTS, CANVAS_NODE_TYPES } from "@leosa/shared/canvas-document";
 
 import type { ViewportState } from "@/lib/types/canvas";
 import type { TaskBinding } from "@/lib/types/canvas";
 
 // Viewport
-export const DEFAULT_VIEWPORT: ViewportState = { x: 0, y: 0, zoom: 1 };
+export const DEFAULT_VIEWPORT: ViewportState = { ...CANVAS_DOCUMENT_DEFAULTS.viewport };
 export const MIN_ZOOM = 0.1;
 export const MAX_ZOOM = 5;
 
@@ -67,8 +68,8 @@ export const GROUP_LAYOUT_COLUMN_GAP = 120;
  */
 export const SELECTION_LAYOUT_SMART_MAX_UNITS = 180;
 
-/** 吸附总开关默认值（store、项目恢复与拖动会话初值共用） */
-export const DEFAULT_SNAP_ENABLED = true;
+/** 吸附总开关默认值（store、项目恢复与拖动会话初值共用；单一来源 shared 规范默认值） */
+export const DEFAULT_SNAP_ENABLED = CANVAS_DOCUMENT_DEFAULTS.snapEnabled;
 /** 网格吸附默认步长（store 初始值与拖动会话初值共用） */
 export const DEFAULT_SNAP_GRID_SIZE = 20;
 
@@ -87,15 +88,7 @@ export const TIDY_MAX_ANIMATED_NODES = 80;
 export const NODE_DISPLAY_MAX = 600;
 
 // ── 节点类型枚举（自 lib/types/canvas.ts 迁移，types 目录应保持纯类型） ──
-export const NODE_TYPE = {
-  TEXT: "text-node",
-  IMAGE: "image-node",
-  VIDEO: "video-node",
-  AUDIO: "audio-node",
-  DIRECTOR: "director-node",
-  GROUP: "group-node",
-  TIMELINE: "timeline-node",
-} as const;
+export const NODE_TYPE = CANVAS_NODE_TYPES;
 
 // ── 资产分类（枚举单一来源：@leosa/shared/asset） ──
 export const ASSET_CATEGORIES: { key: AssetType | "all"; labelKey: string }[] = [

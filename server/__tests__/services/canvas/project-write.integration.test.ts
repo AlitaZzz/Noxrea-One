@@ -52,6 +52,10 @@ beforeEach(async () => {
       canvasData: JSON.stringify({
         nodes: [{ id: "n1", type: "text-node", position: { x: 0, y: 0 }, data: { label: "a" } }],
         edges: [],
+        viewport: { x: 0, y: 0, zoom: 1 },
+        minimapVisible: true,
+        snapEnabled: true,
+        agentModel: null,
       }),
       nodeCount: 1,
     },

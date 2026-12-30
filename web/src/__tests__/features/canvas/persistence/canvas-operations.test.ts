@@ -1,3 +1,4 @@
+import type { CanvasOperation } from "@leosa/shared/canvas-operations";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -81,6 +82,16 @@ describe("diffCanvasDocuments", () => {
     ]);
   });
 
+  it("删除组与成员：成员 remove_node 先于组，保证成员 expected 冲突校验不被组级联绕过", () => {
+    const group = { id: "g1", type: "group-node", position: { x: 0, y: 0 }, data: {} };
+    const member = { id: "m1", type: "image-node", parentId: "g1", position: { x: 0, y: 0 }, data: {} };
+    const ops = diffCanvasDocuments(doc([group, member]), doc([]));
+    expect(ops).toEqual([
+      { type: "remove_node", id: "m1", expected: member },
+      { type: "remove_node", id: "g1", expected: group },
+    ]);
+  });
+
   it("边新增 / 替换 / 删除", () => {
     const before = doc(
       [{ id: "n1" }, { id: "n2" }, { id: "n3" }],
@@ -151,5 +162,99 @@ describe("splitCanvasOperations", () => {
     const batches = splitCanvasOperations(large, 500, 300);
     expect(batches.map((batch) => batch.length)).toEqual([1, 1, 1]);
     expect(batches.flat()).toEqual(large);
+  });
+
+  it("组创建与成员挂入、成员解绑与空组移除的依赖操作不被拆到不同批次", () => {
+    const createOps: CanvasOperation[] = [
+      { type: "create_node", node: { id: "g1", type: "group-node", data: {} } },
+      { type: "create_node", node: { id: "x", type: "text-node", data: {} } },
+      {
+        type: "patch_node",
+        id: "m1",
+        set: [{ path: ["parentId"], value: "g1" }],
+      },
+    ];
+    const createBatches = splitCanvasOperations(createOps, 2);
+    const createBatchWithGroup = createBatches.find((batch) =>
+      batch.some((op) => op.type === "create_node" && op.node.id === "g1"),
+    );
+    expect(createBatchWithGroup?.some((op) => op.type === "patch_node" && op.id === "m1")).toBe(true);
+
+    const ungroupOps: CanvasOperation[] = [
+      {
+        type: "patch_node",
+        id: "m1",
+        unset: [{ path: ["parentId"], before: "g1" }],
+      },
+      { type: "create_node", node: { id: "x", type: "text-node", data: {} } },
+      {
+        type: "remove_node",
+        id: "g1",
+        expected: { id: "g1", type: "group-node", data: {} },
+      },
+    ];
+    const ungroupBatches = splitCanvasOperations(ungroupOps, 2);
+    const removeBatch = ungroupBatches.find((batch) =>
+      batch.some((op) => op.type === "remove_node" && op.id === "g1"),
+    );
+    expect(removeBatch?.some((op) => op.type === "patch_node" && op.id === "m1")).toBe(true);
+
+    // 大量成员不强行聚成超过协议上限的批次：只有第一个挂入 / 最后一个解绑需要同批
+    const manyCreates: CanvasOperation[] = [
+      { type: "create_node", node: { id: "g2", type: "group-node", data: {} } },
+      ...["m1", "m2", "m3"].map((id): CanvasOperation => ({
+        type: "create_node",
+        node: { id, type: "image-node", parentId: "g2", data: {} },
+      })),
+    ];
+    const manyCreateBatches = splitCanvasOperations(manyCreates, 2);
+    expect(manyCreateBatches.every((batch) => batch.length <= 2)).toBe(true);
+    expect(manyCreateBatches).toHaveLength(2);
+    expect(
+      manyCreateBatches[0]?.some((op) => op.type === "create_node" && op.node.id === "g2"),
+    ).toBe(true);
+    expect(
+      manyCreateBatches[0]?.some((op) => op.type === "create_node" && op.node.id === "m1"),
+    ).toBe(true);
+
+    const manyDetaches: CanvasOperation[] = [
+      ...["m1", "m2", "m3"].map((id): CanvasOperation => ({
+        type: "patch_node",
+        id,
+        unset: [{ path: ["parentId"], before: "g3" }],
+      })),
+      {
+        type: "remove_node",
+        id: "g3",
+        expected: { id: "g3", type: "group-node", data: {} },
+      },
+    ];
+    const removeMemberOps: CanvasOperation[] = [
+      {
+        type: "remove_node",
+        id: "m1",
+        expected: { id: "m1", type: "image-node", parentId: "g4", data: {} },
+      },
+      { type: "create_node", node: { id: "x", type: "text-node", data: {} } },
+      {
+        type: "remove_node",
+        id: "g4",
+        expected: { id: "g4", type: "group-node", data: {} },
+      },
+    ];
+    const removeMemberBatches = splitCanvasOperations(removeMemberOps, 2);
+    const removeGroupBatch = removeMemberBatches.find((batch) =>
+      batch.some((op) => op.type === "remove_node" && op.id === "g4"),
+    );
+    expect(
+      removeGroupBatch?.some((op) => op.type === "remove_node" && op.id === "m1"),
+    ).toBe(true);
+
+    const manyDetachBatches = splitCanvasOperations(manyDetaches, 2);
+    expect(manyDetachBatches.every((batch) => batch.length <= 2)).toBe(true);
+    const lastRemoveBatch = manyDetachBatches.find((batch) =>
+      batch.some((op) => op.type === "remove_node" && op.id === "g3"),
+    );
+    expect(lastRemoveBatch?.some((op) => op.type === "patch_node" && op.id === "m3")).toBe(true);
   });
 });

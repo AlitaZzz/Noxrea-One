@@ -5,12 +5,11 @@
  * 投影后的 `ProjectSummary`（投影实现归 entity），不接触 `nodes` / `edges` / `viewport`。
  * 载荷不合法返回 null，调用方按协议错误收敛且不写任何状态。
  */
-import { isValidCanvasDocument } from "@leosa/shared/canvas-document";
+import { canonicalizeCanvasDocument } from "@leosa/shared/canvas-document";
 import { firstImageSrc } from "@leosa/shared/canvas-summary";
 import { isNonEmptyString, isRecord } from "@leosa/shared/object";
 import { toTimestamp } from "@leosa/shared/time";
 
-import { DEFAULT_SNAP_ENABLED, DEFAULT_VIEWPORT } from "@/lib/constants";
 import type { ViewportState } from "@/lib/types/canvas";
 
 import type { AnyEdge, AnyNode, CanvasProject } from "../types";
@@ -30,18 +29,15 @@ export interface ParsedCanvasDocument {
  * 都是未验证 JSON，与服务端写入共用 `@leosa/shared/canvas-document` 的形状校验）。
  */
 export function parseCanvasDocument(value: unknown): ParsedCanvasDocument | null {
-  if (!isValidCanvasDocument(value)) return null;
-  const nodes = (value.nodes ?? []) as unknown as AnyNode[];
-  const edges = (value.edges ?? []) as unknown as AnyEdge[];
-  const viewport: ViewportState = value.viewport !== undefined
-    ? { x: value.viewport.x, y: value.viewport.y, zoom: value.viewport.zoom }
-    : DEFAULT_VIEWPORT;
-  const minimapVisible = value.minimapVisible ?? true;
-  const snapEnabled = value.snapEnabled ?? DEFAULT_SNAP_ENABLED;
+  const canonical = canonicalizeCanvasDocument(value);
+  if (canonical === null) return null;
+  const nodes = canonical.nodes as unknown as AnyNode[];
+  const edges = canonical.edges as unknown as AnyEdge[];
+  const viewport = canonical.viewport as ViewportState;
+  const minimapVisible = canonical.minimapVisible as boolean;
+  const snapEnabled = canonical.snapEnabled as boolean;
   // 保存文档允许用 null 清除 agentModel（见 canvas.save-operations-sync 规则 4）
-  const agentModel = value.agentModel === undefined || value.agentModel === null
-    ? undefined
-    : value.agentModel;
+  const agentModel = typeof canonical.agentModel === "string" ? canonical.agentModel : undefined;
   return { nodes, edges, viewport, minimapVisible, snapEnabled, agentModel };
 }
 

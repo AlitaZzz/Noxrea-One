@@ -24,6 +24,7 @@ import {
   CANVAS_MUTATION_ID_MIN_LENGTH,
   CANVAS_MUTATION_RECEIPT_TTL_MS,
   CANVAS_OPERATIONS_MAX_PER_REQUEST,
+  canvasJsonEqual as jsonValueEqual,
   type CanvasOperation,
   type CanvasOperationsRequest,
   type CanvasOperationsResponse,
@@ -51,7 +52,6 @@ import type { CanvasData, CanvasSaveSnapshot } from "../types";
 import { clearCanvasLease, getCanvasLease } from "./canvas-lease";
 import {
   diffCanvasDocuments,
-  jsonValueEqual,
   normalizeCanvasDocument,
   splitCanvasOperations,
 } from "./canvas-operations";
@@ -165,8 +165,7 @@ function isValidPendingOperation(value: unknown): boolean {
       const unset = value.unset;
       if (set !== undefined && (!Array.isArray(set) || !set.every((entry) =>
         isPlainRecord(entry) && isPathArray(entry.path) &&
-        Object.prototype.hasOwnProperty.call(entry, "value") && entry.value !== undefined &&
-        (entry.before === undefined || "before" in entry)
+        Object.prototype.hasOwnProperty.call(entry, "value") && entry.value !== undefined
       ))) return false;
       if (unset !== undefined && (!Array.isArray(unset) || !unset.every((entry) =>
         isPlainRecord(entry) && isPathArray(entry.path)
@@ -456,7 +455,8 @@ class SaveManager {
     this.authBlocked = false;
     this.retryAttempt = 0;
     // 无论网络保存是否被暂停（离线 / 登录失效 / 超限 / 冲突），先把最新本地文档写入本地记录；
-    // 本地记录写入与网络保存同样受截止时间保护，不能因 IndexedDB 异常挂起导航
+    // syncJournalRecord 自身已收敛失败（不 reject），withTimeout 超时也会放行，不能因本地记录
+    // 异常挂起导航或让调用方误判已写入的绑定 / 事务失败
     await withTimeout(this.syncJournalRecord(), FLUSH_WAIT_TIMEOUT);
     this.publishSavePhase();
     const deadline = Date.now() + FLUSH_WAIT_TIMEOUT * 3;
@@ -1248,19 +1248,28 @@ class SaveManager {
       | null;
     if (!this.isCurrentSession(projectId, epoch) || this.expired) return;
     const revision = payload?.data?.revision;
-    if (typeof revision !== "number" || !Number.isInteger(revision) || revision < 1) {
+    const responseMutationId = payload?.data?.mutationId;
+    if (
+      typeof revision !== "number" ||
+      !Number.isInteger(revision) ||
+      revision < 1 ||
+      responseMutationId !== batch.mutationId
+    ) {
       // 协议异常按可重试失败处理（保留批次与本地记录）
-      console.error("[SaveManager] invalid operations response revision:", revision);
+      console.error(
+        "[SaveManager] invalid operations response:",
+        { revision, mutationId: responseMutationId, expected: batch.mutationId },
+      );
       this.onRetryableFailure();
       return;
     }
 
-    // 回执版本领先当前基线才推进基线；否则是握手已给出更新版本（如 rev 10）后
-    // 重放旧批次命中的较早回执（如 rev 8）：不得回退已确认内容与版本，也不得
-    // 用旧批次的本地快照覆盖更新的服务端内容（规则 3.4）。
+    // 回执版本领先当前基线才推进基线；否则是旧回执 / 同版本 no-op 批次：
+    // 不得回退已确认内容与版本，也不得用旧批次的本地快照覆盖更新的服务端内容（规则 6.2）。
+    const batchSnapshot = normalizeCanvasDocument(batch.snapshot);
     const staleReceipt = revision <= this.baselineRevision;
     if (!staleReceipt) {
-      this.baselineDocument = normalizeCanvasDocument(batch.snapshot);
+      this.baselineDocument = batchSnapshot;
       this.baselineRevision = revision;
       updateProjectRevision(projectId, revision);
     }
@@ -1281,8 +1290,7 @@ class SaveManager {
         this.publishSavePhase();
         return;
       }
-      // 记录中的 pending.snapshot 可能来自旧版本 / 未规范化，比较前统一规范化
-      if (baseline !== null && jsonValueEqual(current, normalizeCanvasDocument(batch.snapshot))) {
+      if (baseline !== null && jsonValueEqual(current, batchSnapshot)) {
         // 本地没有额外修改：该批次已包含在服务端历史中，直接采纳服务端基线并清除记录
         if (this.pendingBatch === batch) {
           this.pendingBatch = null;
@@ -1295,8 +1303,22 @@ class SaveManager {
         this.publishSavePhase();
         return;
       }
-      // 本地在该批次之后还有修改：不得自动覆盖服务端，交由用户决定恢复或放弃；
-      // 保留该批 pending（供下次进入再次命中旧回执并提示），enterRecovery 会先落盘再冻结
+      // 批次快照已等于当前服务端基线（no-op / 已被服务端吸收），本地另有额外修改：
+      // 批次已收敛，清除 pending 后继续下一轮 diff；不能凭 revision 相等误判 stale 冲突。
+      if (baseline !== null && jsonValueEqual(batchSnapshot, baseline)) {
+        if (this.pendingBatch === batch) {
+          this.pendingBatch = null;
+          this.pendingOrigin = null;
+        }
+        this.dirty = true;
+        if (this.dirtySince === null) this.dirtySince = Date.now();
+        await this.syncJournalRecord();
+        this.publishSavePhase();
+        return;
+      }
+      // 本地在该批次之后还有修改且批次快照不同于当前基线：不得自动覆盖服务端，
+      // 交由用户决定恢复或放弃；保留该批 pending（供下次进入再次命中旧回执并提示），
+      // enterRecovery 会先落盘再冻结
       this.dirty = true;
       if (this.dirtySince === null) this.dirtySince = Date.now();
       this.enterRecovery("restore");

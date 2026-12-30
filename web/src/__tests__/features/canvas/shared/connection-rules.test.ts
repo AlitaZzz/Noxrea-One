@@ -1,3 +1,4 @@
+import { pruneCanvasEdgesToCapability as pruneEdgesToCapability } from "@leosa/shared/canvas-document";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -7,7 +8,6 @@ import {
   type ConnectionRuleState,
   connectionWouldCreate,
   pairsWouldCreate,
-  pruneEdgesToCapability,
 } from "@/features/canvas/shared/connection-rules";
 import type { AnyNode } from "@/features/canvas/types";
 import { NODE_TYPE } from "@/lib/constants";

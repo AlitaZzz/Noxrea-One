@@ -4,9 +4,11 @@
  * 纯函数：输入两份已清洗、已按 JSON 语义规范化的画布文档，输出相对基线的最小操作集合；
  * 服务端应用语义见 `@leosa/shared/canvas-operations`（同一实现）。
  */
+import { canonicalizeCanvasDocumentValue,CANVAS_NODE_TYPES } from "@leosa/shared/canvas-document";
 import {
   CANVAS_OPERATIONS_MAX_PER_REQUEST,
   CANVAS_SET_FIELDS,
+  canvasJsonEqual,
   type CanvasJsonValue,
   type CanvasOperation,
   type CanvasPatchSetEntry,
@@ -26,37 +28,14 @@ function hasOwn(record: Record<string, unknown>, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(record, key);
 }
 
-/** 按 JSON 值语义比较：对象键序无关、数组有序、标量严格相等（文档已规范化，无 undefined）。 */
-export function jsonValueEqual(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
-  if (Array.isArray(a) && Array.isArray(b)) {
-    if (a.length !== b.length) return false;
-    for (let index = 0; index < a.length; index += 1) {
-      if (!jsonValueEqual(a[index], b[index])) return false;
-    }
-    return true;
-  }
-  if (isPlainObject(a) && isPlainObject(b)) {
-    const aKeys = Object.keys(a);
-    if (aKeys.length !== Object.keys(b).length) return false;
-    for (const key of aKeys) {
-      if (!hasOwn(b, key)) return false;
-      if (!jsonValueEqual(a[key], b[key])) return false;
-    }
-    return true;
-  }
-  return false;
-}
-
 /**
- * 规范化文档为纯 JSON 值（丢弃 undefined 与函数，等价于服务端 JSON 存储形态）。
- * 始终写出 `agentModel` 键（未设置时为 null）：服务端 `set_field agentModel: null`
- * 后的快照与客户端当前文档使用同一键集，避免「null 与缺失键」造成假差异。
+ * 规范化文档为唯一规范形态（与握手 / 服务端写入共用 `canonicalizeCanvasDocumentValue`）：
+ * 剥离运行态与上传瞬态、清理空组与非法归属 / 连线、补齐顶层默认字段并保持 JSON 语义。
  */
 export function normalizeCanvasDocument(data: CanvasData): CanvasData {
-  return JSON.parse(
-    JSON.stringify({ ...data, agentModel: data.agentModel ?? null }),
-  ) as CanvasData;
+  return canonicalizeCanvasDocumentValue(
+    data as unknown as Record<string, unknown>,
+  ) as unknown as CanvasData;
 }
 
 interface ObjectDiff {
@@ -80,7 +59,7 @@ function diffObjects(
       const afterValue = after[key];
       if (isPlainObject(beforeValue) && isPlainObject(afterValue)) {
         diffObjects(beforeValue, afterValue, path, out);
-      } else if (!jsonValueEqual(beforeValue, afterValue)) {
+      } else if (!canvasJsonEqual(beforeValue, afterValue)) {
         out.set.push({ path, before: beforeValue as CanvasJsonValue, value: afterValue as CanvasJsonValue });
       }
     } else if (inAfter) {
@@ -167,7 +146,7 @@ export function diffCanvasDocuments(before: CanvasData, after: CanvasData): Canv
     const previous = beforeEdgeById.get(id);
     if (!previous) {
       edgeUpserts.push({ type: "create_edge", edge });
-    } else if (!jsonValueEqual(previous, edge)) {
+    } else if (!canvasJsonEqual(previous, edge)) {
       edgeUpserts.push({ type: "replace_edge", id, edge, expected: previous });
     }
   }
@@ -187,24 +166,30 @@ export function diffCanvasDocuments(before: CanvasData, after: CanvasData): Canv
   }
 
   const nodeRemovals: CanvasOperation[] = [];
+  const removedMembers: CanvasOperation[] = [];
+  const removedGroups: CanvasOperation[] = [];
   for (const node of beforeNodes) {
     const id = idOf(node);
-    if (id !== null && isPlainObject(node) && !afterNodeById.has(id)) {
-      nodeRemovals.push({ type: "remove_node", id, expected: node });
-    }
+    if (id === null || !isPlainObject(node) || afterNodeById.has(id)) continue;
+    const op: CanvasOperation = { type: "remove_node", id, expected: node };
+    // 成员先于组删除：共享 remove_node 删组会级联成员，若组先执行会绕过成员
+    // expected 冲突校验（并发编辑被静默删除）；先显式校验并删除成员，最后删组
+    if (node.type === CANVAS_NODE_TYPES.GROUP) removedGroups.push(op);
+    else removedMembers.push(op);
   }
+  nodeRemovals.push(...removedMembers, ...removedGroups);
 
   const fieldOps: CanvasOperation[] = [];
   for (const field of CANVAS_SET_FIELDS) {
     const beforeValue = topLevelFieldValue(beforeDoc, field);
     const afterValue = topLevelFieldValue(afterDoc, field);
-    if (!jsonValueEqual(beforeValue, afterValue)) {
-      const beforePresent = field === "agentModel" || hasOwn(beforeDoc, field);
+    if (!canvasJsonEqual(beforeValue, afterValue)) {
+      // 输入文档已规范化，顶层字段恒存在；before 始终显式携带
       fieldOps.push({
         type: "set_field",
         field,
         value: afterValue as CanvasJsonValue,
-        ...(beforePresent ? { before: beforeValue as CanvasJsonValue } : {}),
+        before: beforeValue as CanvasJsonValue,
       });
     }
   }
@@ -212,8 +197,126 @@ export function diffCanvasDocuments(before: CanvasData, after: CanvasData): Canv
   return [...nodeUpserts, ...edgeUpserts, ...edgeRemovals, ...nodeRemovals, ...fieldOps];
 }
 
+function isParentIdPath(path: unknown): boolean {
+  return Array.isArray(path) && path.length === 1 && path[0] === "parentId";
+}
+
 /**
- * 按条数（≤500）与字节预算拆分批次；保持原顺序。
+ * 依赖聚类：只在批次边界会制造非法中间状态的关键操作之间建立最小依赖。
+ * - 新建组与第一个成员挂入（create_node 或 patch_node 设置 parentId）必须同批，
+ *   否则先到的批次出现空组被服务端规范化拒绝；后续成员可在后续批次挂入；
+ * - 空组移除与最后一个成员解绑必须同批，否则解绑批次出现空组、移除批次组已不存在；
+ * - 使用并查集合并传递依赖（如成员从被删组移入新建组），聚类按最早出现顺序排列，
+ *   避免把整组大量成员操作强行聚成一个超过协议上限的大批次。
+ */
+function buildOperationClusters(operations: readonly CanvasOperation[]): CanvasOperation[][] {
+  const count = operations.length;
+  const parent = Array.from({ length: count }, (_, index) => index);
+  const find = (index: number): number => {
+    let root = index;
+    while (parent[root] !== root) root = parent[root]!;
+    let current = index;
+    while (parent[current] !== current) {
+      const next = parent[current]!;
+      parent[current] = root;
+      current = next;
+    }
+    return root;
+  };
+  const union = (a: number, b: number): void => {
+    const rootA = find(a);
+    const rootB = find(b);
+    if (rootA !== rootB) parent[rootB] = rootA;
+  };
+  const groupCreate = new Map<string, number>();
+  const groupRemove = new Map<string, number>();
+  operations.forEach((op, index) => {
+    if (
+      op.type === "create_node" &&
+      isPlainObject(op.node) &&
+      op.node.type === CANVAS_NODE_TYPES.GROUP &&
+      typeof op.node.id === "string"
+    ) {
+      groupCreate.set(op.node.id, index);
+    } else if (
+      op.type === "remove_node" &&
+      isPlainObject(op.expected) &&
+      op.expected.type === CANVAS_NODE_TYPES.GROUP &&
+      typeof op.id === "string"
+    ) {
+      groupRemove.set(op.id, index);
+    }
+  });
+  const firstMemberOp = new Map<string, number>();
+  const lastDetachOp = new Map<string, number>();
+  operations.forEach((op, index) => {
+    if (op.type === "create_node" && isPlainObject(op.node)) {
+      if (typeof op.node.parentId === "string") {
+        const groupId = op.node.parentId;
+        if (groupCreate.has(groupId) && !firstMemberOp.has(groupId)) {
+          firstMemberOp.set(groupId, index);
+        }
+      }
+      return;
+    }
+    if (op.type === "remove_node" && isPlainObject(op.expected)) {
+      if (
+        op.expected.type !== CANVAS_NODE_TYPES.GROUP &&
+        typeof op.expected.parentId === "string" &&
+        groupRemove.has(op.expected.parentId)
+      ) {
+        lastDetachOp.set(op.expected.parentId, index);
+      }
+      return;
+    }
+    if (op.type !== "patch_node") return;
+    for (const entry of op.set ?? []) {
+      if (!isParentIdPath(entry.path)) continue;
+      if (
+        typeof entry.value === "string" &&
+        groupCreate.has(entry.value) &&
+        !firstMemberOp.has(entry.value)
+      ) {
+        firstMemberOp.set(entry.value, index);
+      }
+      if (
+        typeof entry.before === "string" &&
+        groupRemove.has(entry.before) &&
+        entry.value !== entry.before
+      ) {
+        lastDetachOp.set(entry.before, index);
+      }
+    }
+    for (const entry of op.unset ?? []) {
+      if (!isParentIdPath(entry.path)) continue;
+      if (typeof entry.before === "string" && groupRemove.has(entry.before)) {
+        lastDetachOp.set(entry.before, index);
+      }
+    }
+  });
+  for (const [groupId, opIndex] of firstMemberOp) {
+    const createIndex = groupCreate.get(groupId);
+    if (createIndex !== undefined) union(createIndex, opIndex);
+  }
+  for (const [groupId, opIndex] of lastDetachOp) {
+    const removeIndex = groupRemove.get(groupId);
+    if (removeIndex !== undefined) union(removeIndex, opIndex);
+  }
+  const grouped = new Map<number, { firstIndex: number; ops: CanvasOperation[] }>();
+  operations.forEach((op, index) => {
+    const root = find(index);
+    const entry = grouped.get(root);
+    if (entry) entry.ops.push(op);
+    else grouped.set(root, { firstIndex: index, ops: [op] });
+  });
+  return [...grouped.values()]
+    .sort((a, b) => a.firstIndex - b.firstIndex)
+    .map((entry) => entry.ops);
+}
+
+/**
+ * 按条数（≤500）与字节预算拆分批次；依赖聚类整体不可拆（单聚类超过上限时仍整体成批，
+ * 交由服务端按协议上限拒绝而不是制造非法中间状态）；其余操作保持原顺序。
  * 单个 operation 自身超过字节预算时仍单独成批（服务端按 `common.body_too_large` 拒绝）。
  */
 export function splitCanvasOperations(
@@ -230,15 +333,19 @@ export function splitCanvasOperations(
   const batches: CanvasOperation[][] = [];
   let current: CanvasOperation[] = [];
   let bytes = envelopeReserve;
-  for (const op of operations) {
-    const size = sizeOf(op);
-    if (current.length >= maxCount || (current.length > 0 && bytes + size > maxBytes)) {
+  for (const cluster of buildOperationClusters(operations)) {
+    let clusterBytes = 0;
+    for (const op of cluster) clusterBytes += sizeOf(op);
+    if (
+      current.length > 0 &&
+      (current.length + cluster.length > maxCount || bytes + clusterBytes > maxBytes)
+    ) {
       batches.push(current);
       current = [];
       bytes = envelopeReserve;
     }
-    current.push(op);
-    bytes += size;
+    current.push(...cluster);
+    bytes += clusterBytes;
   }
   if (current.length > 0) batches.push(current);
   return batches;

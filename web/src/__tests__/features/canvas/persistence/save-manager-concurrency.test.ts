@@ -31,8 +31,12 @@ import { changeSession } from "@/lib/session-lifecycle";
 
 import * as journal from "./journal-mock";
 
-function okResponse(revision: number): Response {
-  return new Response(JSON.stringify({ code: 0, data: { revision, mutationId: "m" } }), { status: 200 });
+function okResponse(revision: number, mutationId: string): Response {
+  return new Response(JSON.stringify({ code: 0, data: { revision, mutationId } }), { status: 200 });
+}
+
+function mutationIdOf(raw: unknown): string {
+  return (JSON.parse(String(raw)) as { mutationId: string }).mutationId;
 }
 
 function errorResponse(status: number, error: string, ctx?: Record<string, unknown>): Response {
@@ -77,8 +81,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   journal.resetJournalMock();
   mocks.revision = 7;
-  mocks.saveProjectOperationsRaw.mockImplementation(async () =>
-    okResponse((mocks.revision ?? 1) + 1),
+  mocks.saveProjectOperationsRaw.mockImplementation(async (_id, raw) =>
+    okResponse((mocks.revision ?? 1) + 1, mutationIdOf(raw)),
   );
   changeSession("user-1");
   saveManager.resetForProjectSwitch();
@@ -110,15 +114,17 @@ describe("写通道单飞", () => {
     await vi.advanceTimersByTimeAsync(500);
     expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(1);
 
-    pending.resolve(okResponse(8));
+    pending.resolve(okResponse(8, mutationIdOf(mocks.saveProjectOperationsRaw.mock.calls.at(-1)![1])));
     await flush();
     expect(saveManager.getSavePhase()).toBe("unsaved");
 
     await vi.advanceTimersByTimeAsync(100);
     await flush();
     expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(2);
-    const second = JSON.parse(mocks.saveProjectOperationsRaw.mock.calls[1]![1] as string) as {      operations: unknown[];
-    };    expect(second.operations).toEqual([
+    const second = JSON.parse(mocks.saveProjectOperationsRaw.mock.calls[1]![1] as string) as {
+      operations: unknown[];
+    };
+    expect(second.operations).toEqual([
       { type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "x", value: "y" }] },
     ]);
     expect(saveManager.getSavePhase()).toBe("saved");
@@ -136,7 +142,7 @@ describe("写通道单飞", () => {
     await flush();
     expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(1);
 
-    pending.resolve(okResponse(8));
+    pending.resolve(okResponse(8, mutationIdOf(mocks.saveProjectOperationsRaw.mock.calls.at(-1)![1])));
     await flushing;
     await flush();
     expect(saveManager.getSavePhase()).toBe("saved");
@@ -220,7 +226,7 @@ describe("项目切换的代际归属", () => {
     expect(saveManager.getSavePhase()).toBe("saved");
     expect(mocks.revision).toBe(20);
 
-    pendingA.resolve(okResponse(500));
+    pendingA.resolve(okResponse(500, mutationIdOf(mocks.saveProjectOperationsRaw.mock.calls[0]![1])));
     await flush();
     expect(mocks.revision).toBe(20);
     expect(saveManager.getSavePhase()).toBe("saved");

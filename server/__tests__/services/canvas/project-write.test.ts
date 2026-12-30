@@ -59,6 +59,10 @@ const MUTATION_ID = "mutation-0001";
 const baseCanvas = {
   nodes: [{ id: "n1", type: "image-node", position: { x: 0, y: 0 }, data: { src: key(HASH_A) } }],
   edges: [] as unknown[],
+  viewport: { x: 0, y: 0, zoom: 1 },
+  minimapVisible: true,
+  snapEnabled: true,
+  agentModel: null,
 };
 
 const row = {
@@ -197,6 +201,10 @@ describe("operations 写（租约 + 行锁 + 回执 + 目标值收敛）", () =>
     expect(patch.canvasData).toEqual({
       nodes: [{ id: "n1", type: "image-node", position: { x: 0, y: 0 }, data: { src: key(HASH_B) } }],
       edges: [],
+      viewport: { x: 0, y: 0, zoom: 1 },
+      minimapVisible: true,
+      snapEnabled: true,
+      agentModel: null,
     });
     expect(mocks.replaceSourceFileRefsTx).toHaveBeenCalledTimes(1);
     const [, source, counts] = mocks.replaceSourceFileRefsTx.mock.calls[0] as unknown as [
@@ -238,6 +246,49 @@ describe("operations 写（租约 + 行锁 + 回执 + 目标值收敛）", () =>
     expect(mocks.createCanvasMutationReceiptTx).toHaveBeenCalledTimes(1);
   });
 
+  it("历史空文档 {} 上 set_field 省略 before：按原始缺失键语义应用并补齐规范字段落库", async () => {
+    mocks.lockProjectRowForContentWriteTx.mockResolvedValueOnce({ ...row, canvasData: {} });
+    const operations: CanvasOperation[] = [
+      { type: "set_field", field: "minimapVisible", value: false },
+    ];
+
+    const result = await applyCanvasProjectOperations("p1", USER_ID, opsInput(operations));
+
+    expect(result).toEqual({ revision: 4, mutationId: MUTATION_ID });
+    const patch = mocks.updateProjectRowTx.mock.calls[0]![2] as { canvasData?: Record<string, unknown> };
+    expect(patch.canvasData).toEqual({
+      nodes: [],
+      edges: [],
+      viewport: { x: 0, y: 0, zoom: 1 },
+      minimapVisible: false,
+      snapEnabled: true,
+      agentModel: null,
+    });
+  });
+
+  it("存储文档含运行态字段 / 顶层杂项：应用后按共享规范形态落库", async () => {
+    mocks.lockProjectRowForContentWriteTx.mockResolvedValueOnce({
+      ...row,
+      canvasData: {
+        nodes: [{ ...baseCanvas.nodes[0]!, selected: true, className: "rf-node" }],
+        edges: [],
+        legacyTop: true,
+      },
+    });
+
+    await applyCanvasProjectOperations("p1", USER_ID, opsInput([changeSrc]));
+
+    const patch = mocks.updateProjectRowTx.mock.calls[0]![2] as { canvasData?: Record<string, unknown> };
+    expect(patch.canvasData).toEqual({
+      nodes: [{ id: "n1", type: "image-node", position: { x: 0, y: 0 }, data: { src: key(HASH_B) } }],
+      edges: [],
+      viewport: { x: 0, y: 0, zoom: 1 },
+      minimapVisible: true,
+      snapEnabled: true,
+      agentModel: null,
+    });
+  });
+
   it("全部操作已满足（no-op）：不写项目行 / 摘要 / 账本，不递增 revision，只写回执", async () => {
     const operations: CanvasOperation[] = [
       { type: "patch_node", id: "n1", set: [{ path: ["data", "src"], before: "stale", value: key(HASH_A) }] },
@@ -266,6 +317,56 @@ describe("operations 写（租约 + 行锁 + 回执 + 目标值收敛）", () =>
     expect(mocks.updateProjectRowTx).not.toHaveBeenCalled();
     expect(mocks.replaceSourceFileRefsTx).not.toHaveBeenCalled();
     expect(mocks.createCanvasMutationReceiptTx).not.toHaveBeenCalled();
+  });
+
+  it("操作写入空组或连接能力非法边：整批拒绝且不写行 / 回执", async () => {
+    await expect(
+      applyCanvasProjectOperations("p1", USER_ID, opsInput([
+        {
+          type: "create_node",
+          node: { id: "g1", type: "group-node", position: { x: 0, y: 0 }, data: { label: "empty" } },
+        },
+      ])),
+    ).rejects.toMatchObject({ reason: "canvas.invalid_operation" });
+    await expect(
+      applyCanvasProjectOperations("p1", USER_ID, opsInput([
+        {
+          type: "create_node",
+          node: { id: "u1", type: "image-node", position: { x: 0, y: 0 }, data: { src: "k", source: "upload" } },
+        },
+        { type: "create_edge", edge: { id: "e1", source: "n1", target: "u1" } },
+      ])),
+    ).rejects.toMatchObject({ reason: "canvas.invalid_operation" });
+    expect(mocks.updateProjectRowTx).not.toHaveBeenCalled();
+    expect(mocks.createCanvasMutationReceiptTx).not.toHaveBeenCalled();
+  });
+
+  it("删除组的批次：remove_node 连带成员与关联边，规范化校验通过并落库", async () => {
+    const groupCanvas = {
+      ...baseCanvas,
+      nodes: [
+        { id: "g1", type: "group-node", position: { x: 0, y: 0 }, data: { label: "g1" } },
+        { id: "m1", type: "image-node", parentId: "g1", position: { x: 0, y: 0 }, data: { src: key(HASH_A) } },
+      ],
+      edges: [] as unknown[],
+    };
+    mocks.lockProjectRowForContentWriteTx.mockResolvedValue({
+      ...row,
+      canvasData: structuredClone(groupCanvas),
+    });
+    const result = await applyCanvasProjectOperations("p1", USER_ID, opsInput([
+      { type: "remove_node", id: "g1", expected: groupCanvas.nodes[0] },
+      { type: "remove_node", id: "m1", expected: groupCanvas.nodes[1] },
+    ]));
+    expect(result?.revision).toBe(row.revision + 1);
+    expect(mocks.updateProjectRowTx).toHaveBeenCalledWith(
+      TX,
+      expect.objectContaining({ id: "p1" }),
+      expect.objectContaining({
+        canvasData: expect.objectContaining({ nodes: [], edges: [] }),
+      }),
+    );
+    expect(mocks.createCanvasMutationReceiptTx).toHaveBeenCalled();
   });
 
   it("缺租约令牌：拒绝落库，错误携带当前版本，事务不进入", async () => {

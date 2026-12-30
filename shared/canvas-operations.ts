@@ -4,6 +4,7 @@
  * 前后端共用：操作类型、顶层字段白名单、请求上限、回执保留期与目标值收敛应用语义。
  * 服务端 zod schema 与客户端 diff 都以此为准，不各自维护常量或第二套应用语义。
  */
+import { CANVAS_NODE_TYPES, materializeCanvasDocumentDefaults } from "./canvas-document";
 
 /** 单次 operations 请求的最大操作条数（客户端按此拆分批次，服务端按此校验）。 */
 export const CANVAS_OPERATIONS_MAX_PER_REQUEST = 500;
@@ -65,7 +66,10 @@ export interface CanvasOperationsResponse {
 
 export interface CanvasApplyResult {
   document: Record<string, unknown>;
-  /** 至少一个操作实际改写了文档内容；全部操作已满足时为 false。 */
+  /**
+   * operations 是否实际改写了文档（以补齐规范默认值后的文档为基线；仅规范化默认补齐
+   * 不计入 changed；全部操作已满足时为 false）。
+   */
   changed: boolean;
 }
 
@@ -249,11 +253,11 @@ function unsetNodePath(node: Record<string, unknown>, path: string[]): void {
   delete current[path[path.length - 1]!];
 }
 
-/** 应用 patch_node；返回是否实际改写文档。 */
+/** 应用 patch_node（净变化由 applyCanvasOperations 统一比较最终文档判定）。 */
 function applyNodePatch(
   node: Record<string, unknown>,
   op: Extract<CanvasOperation, { type: "patch_node" }>,
-): boolean {
+): void {
   const setEntries = op.set ?? [];
   const unsetEntries = op.unset ?? [];
   if (!Array.isArray(setEntries) || !Array.isArray(unsetEntries)) {
@@ -264,24 +268,24 @@ function applyNodePatch(
   }
 
   // 先做全量结构校验与路径重叠检查，避免只应用一半才发现非法
-  const allPaths: { path: string[]; label: string }[] = [];
+  const allPaths: string[][] = [];
   for (const entry of setEntries) {
     if (!isPlainObject(entry)) throw invalid("patch_node.set 条目必须为对象");
     assertFieldPath(entry.path, "patch_node.set");
     if (!hasOwn(entry, "value") || entry.value === undefined) {
       throw invalid("patch_node.set 条目必须包含 value 字段");
     }
-    allPaths.push({ path: entry.path, label: "patch_node.set" });
+    allPaths.push(entry.path);
   }
   for (const entry of unsetEntries) {
     if (!isPlainObject(entry)) throw invalid("patch_node.unset 条目必须为对象");
     assertFieldPath(entry.path, "patch_node.unset");
-    allPaths.push({ path: entry.path, label: "patch_node.unset" });
+    allPaths.push(entry.path);
   }
   for (let i = 0; i < allPaths.length; i += 1) {
     for (let j = i + 1; j < allPaths.length; j += 1) {
-      const a = allPaths[i]!.path;
-      const b = allPaths[j]!.path;
+      const a = allPaths[i]!;
+      const b = allPaths[j]!;
       const equal = a.length === b.length && a.every((segment, index) => segment === b[index]);
       if (equal || isAncestorPath(a, b) || isAncestorPath(b, a)) {
         throw invalid(`patch_node 的 path 不得重复或互为祖先 / 后代：${a.join(".")} / ${b.join(".")}`);
@@ -289,7 +293,6 @@ function applyNodePatch(
     }
   }
 
-  let changed = false;
   for (const entry of setEntries) {
     const beforeSentinel = hasOwn(entry, "before");
     const before = entry.before;
@@ -297,7 +300,6 @@ function applyNodePatch(
     if (read.exists && canvasJsonEqual(read.value, entry.value)) continue; // 目标已满足
     if (matchesBefore(read, beforeSentinel, before)) {
       writeNodePath(node, entry.path, entry.value);
-      changed = true;
       continue;
     }
     throw fieldConflict(`节点字段 ${entry.path.join(".")} 已变化`, { path: entry.path });
@@ -309,18 +311,24 @@ function applyNodePatch(
     if (!read.exists) continue; // 目标（不存在）已满足
     if (matchesBefore(read, beforeSentinel, before)) {
       unsetNodePath(node, entry.path);
-      changed = true;
       continue;
     }
     throw fieldConflict(`节点字段 ${entry.path.join(".")} 已变化`, { path: entry.path });
   }
-  return changed;
 }
 
 function assertSetFieldValue(field: CanvasSetField, value: unknown): void {
   switch (field) {
     case "viewport": {
       if (!isPlainObject(value)) throw invalid("viewport 必须为对象");
+      if (
+        Object.keys(value).length !== 3 ||
+        !hasOwn(value, "x") ||
+        !hasOwn(value, "y") ||
+        !hasOwn(value, "zoom")
+      ) {
+        throw invalid("viewport 仅允许 x / y / zoom");
+      }
       const { x, y, zoom } = value;
       if (
         typeof x !== "number" ||
@@ -343,15 +351,6 @@ function assertSetFieldValue(field: CanvasSetField, value: unknown): void {
       if (value !== null && typeof value !== "string") throw invalid("agentModel 必须为字符串或 null");
       return;
   }
-}
-
-function readTopField(doc: Record<string, unknown>, field: CanvasSetField): PathReadResult {
-  if (field === "agentModel") {
-    // 文档规范化语义：agentModel 缺失与 null 等价
-    const value = doc[field];
-    return { exists: true, value: value === undefined ? null : value };
-  }
-  return hasOwn(doc, field) ? { exists: true, value: doc[field] } : { exists: false };
 }
 
 function assertBatchEdgeEndpoints(nodes: unknown[], edges: unknown[], touchedEdgeIds: Set<string>): void {
@@ -384,9 +383,17 @@ export function applyCanvasOperations(
 ): CanvasApplyResult {
   const nodes = ensureArrayField(document, "nodes");
   const edges = ensureArrayField(document, "edges");
+  // 顶层字段统一补齐规范化默认值：服务端历史文档可能缺少这些键（如新建项目 `{}`），
+  // 客户端基线按默认值生成 before；不补齐会把「缺失」与「默认值」误判为第三值冲突。
+  // 同时保留「原始文档是否缺失该键」，供 set_field 的 before 省略语义判定。
+  const missingTopFields = new Set(CANVAS_SET_FIELDS.filter((field) => document[field] === undefined));
+  materializeCanvasDocumentDefaults(document);
+  const original = structuredClone(document);
   /** 本批新增或被替换（含目标已相等的幂等 create / replace）的边：应用后必须满足端点存在 */
   const touchedEdgeIds = new Set<string>();
-  let changed = false;
+  /** 因 remove_node 失去成员的组：批次结束时仍为空则按空组即删清理（延迟到批末，
+   * 保证同批显式 remove_node 组仍能校验 expected，且后续新建成员可重新填满该组） */
+  const groupsEmptiedByRemoval = new Set<string>();
 
   for (const op of operations) {
     if (!isPlainObject(op)) throw invalid("operation 必须为对象");
@@ -399,7 +406,6 @@ export function applyCanvasOperations(
           throw objectConflict(`节点 ${id} 已存在且内容不同`);
         }
         nodes.push(op.node);
-        changed = true;
         break;
       }
       case "patch_node": {
@@ -408,7 +414,7 @@ export function applyCanvasOperations(
         const node = nodes[index];
         if (!isPlainObject(node)) throw invalid(`节点 ${op.id} 不是对象`);
         try {
-          if (applyNodePatch(node, op)) changed = true;
+          applyNodePatch(node, op);
         } catch (error) {
           if (error instanceof CanvasOperationRejectedError && error.reason === "canvas.field_conflict") {
             throw new CanvasOperationRejectedError(error.reason, error.message, { id: op.id, ...error.detail });
@@ -424,17 +430,52 @@ export function applyCanvasOperations(
         if (!canvasJsonEqual(nodes[index], op.expected)) {
           throw fieldConflict(`节点 ${op.id} 已变化，拒绝删除`, { id: op.id });
         }
-        nodes.splice(index, 1);
-        // 级联删除所有以该节点为端点的边
+        const target = nodes[index];
+        const toRemove = new Set<string>([op.id]);
+        // 容器语义与文档 store 的 removeNodes 一致：删组连带成员（组不嵌套组）
+        if (isPlainObject(target) && target.type === CANVAS_NODE_TYPES.GROUP) {
+          let added = true;
+          while (added) {
+            added = false;
+            for (const node of nodes) {
+              if (!isPlainObject(node) || node.type === CANVAS_NODE_TYPES.GROUP) continue;
+              if (typeof node.id !== "string" || toRemove.has(node.id)) continue;
+              if (typeof node.parentId === "string" && toRemove.has(node.parentId)) {
+                toRemove.add(node.id);
+                added = true;
+              }
+            }
+          }
+        }
+        // 记录本次删除影响到的组（被删成员所属组 / 被删节点自身的父组）；空组清理
+        // 延迟到整批结束，保证同批显式 remove_node 组仍参与 expected 冲突校验
+        if (isPlainObject(target) && typeof target.parentId === "string" && target.parentId.length > 0) {
+          groupsEmptiedByRemoval.add(target.parentId);
+        }
+        for (const node of nodes) {
+          if (!isPlainObject(node) || typeof node.id !== "string" || !toRemove.has(node.id)) continue;
+          if (typeof node.parentId === "string" && node.parentId.length > 0) {
+            groupsEmptiedByRemoval.add(node.parentId);
+          }
+        }
+        for (let nodeIndex = nodes.length - 1; nodeIndex >= 0; nodeIndex -= 1) {
+          const node = nodes[nodeIndex];
+          if (isPlainObject(node) && typeof node.id === "string" && toRemove.has(node.id)) {
+            nodes.splice(nodeIndex, 1);
+          }
+        }
+        // 级联删除所有以被移除节点为端点的边
         for (let edgeIndex = edges.length - 1; edgeIndex >= 0; edgeIndex -= 1) {
           const edge = edges[edgeIndex];
           if (!isPlainObject(edge)) continue;
-          if (edge.source === op.id || edge.target === op.id) {
+          if (
+            (typeof edge.source === "string" && toRemove.has(edge.source)) ||
+            (typeof edge.target === "string" && toRemove.has(edge.target))
+          ) {
             edges.splice(edgeIndex, 1);
             touchedEdgeIds.delete(String(edge.id));
           }
         }
-        changed = true;
         break;
       }
       case "create_edge": {
@@ -449,7 +490,6 @@ export function applyCanvasOperations(
         }
         edges.push(op.edge);
         touchedEdgeIds.add(id);
-        changed = true;
         break;
       }
       case "replace_edge": {
@@ -467,7 +507,6 @@ export function applyCanvasOperations(
         }
         edges[index] = op.edge;
         touchedEdgeIds.add(op.id);
-        changed = true;
         break;
       }
       case "remove_edge": {
@@ -478,7 +517,6 @@ export function applyCanvasOperations(
           throw fieldConflict(`连线 ${op.id} 已变化，拒绝删除`, { id: op.id });
         }
         edges.splice(index, 1);
-        changed = true;
         break;
       }
       case "set_field": {
@@ -486,22 +524,29 @@ export function applyCanvasOperations(
           throw invalid(`未知顶层字段 ${String(op.field)}`);
         }
         assertSetFieldValue(op.field, op.value);
-        const current = readTopField(document, op.field);
-        if (current.exists && canvasJsonEqual(current.value, op.value)) break; // 目标已满足
+        // 顶层字段已在入口补齐规范默认值；agentModel 缺失与 null 等价
+        const currentValue = op.field === "agentModel"
+          ? document[op.field] ?? null
+          : document[op.field];
+        if (canvasJsonEqual(currentValue, op.value)) break; // 目标已满足
         const beforeSentinel = hasOwn(op, "before");
         let baselineMatched: boolean;
         if (op.field === "agentModel") {
           // agentModel：缺失与 null 等价；before 省略按规范 null 处理
           const beforeValue = beforeSentinel ? op.before : null;
-          baselineMatched = canvasJsonEqual(current.value, beforeValue);
+          baselineMatched = canvasJsonEqual(currentValue, beforeValue);
+        } else if (!beforeSentinel) {
+          // 其余顶层字段：before 省略表示基线文档不存在该路径；默认值补齐不得吞掉该语义
+          baselineMatched = missingTopFields.has(op.field);
         } else {
-          baselineMatched = matchesBefore(current, beforeSentinel, op.before);
+          baselineMatched = canvasJsonEqual(currentValue, op.before);
         }
         if (!baselineMatched) {
           throw fieldConflict(`顶层字段 ${op.field} 已变化`, { field: op.field });
         }
         document[op.field] = op.value;
-        changed = true;
+        // 本批已实际写入该字段：后续同批 set_field 的省略 before 不得再按「原始缺失」覆盖
+        missingTopFields.delete(op.field);
         break;
       }
       default:
@@ -509,6 +554,44 @@ export function applyCanvasOperations(
     }
   }
 
+  // 批末空组即删：只清理因本批 remove_node 失去成员的组（同批新建空组仍按非法实体拒绝）
+  if (groupsEmptiedByRemoval.size > 0) {
+    const membered = new Set<string>();
+    for (const node of nodes) {
+      if (!isPlainObject(node) || node.type === CANVAS_NODE_TYPES.GROUP) continue;
+      if (typeof node.parentId === "string" && node.parentId.length > 0) {
+        membered.add(node.parentId);
+      }
+    }
+    const emptied = new Set<string>();
+    for (const node of nodes) {
+      if (!isPlainObject(node) || node.type !== CANVAS_NODE_TYPES.GROUP) continue;
+      if (typeof node.id !== "string" || !groupsEmptiedByRemoval.has(node.id)) continue;
+      if (!membered.has(node.id)) emptied.add(node.id);
+    }
+    if (emptied.size > 0) {
+      for (let nodeIndex = nodes.length - 1; nodeIndex >= 0; nodeIndex -= 1) {
+        const node = nodes[nodeIndex];
+        if (isPlainObject(node) && typeof node.id === "string" && emptied.has(node.id)) {
+          nodes.splice(nodeIndex, 1);
+        }
+      }
+      for (let edgeIndex = edges.length - 1; edgeIndex >= 0; edgeIndex -= 1) {
+        const edge = edges[edgeIndex];
+        if (!isPlainObject(edge)) continue;
+        if (
+          (typeof edge.source === "string" && emptied.has(edge.source)) ||
+          (typeof edge.target === "string" && emptied.has(edge.target))
+        ) {
+          edges.splice(edgeIndex, 1);
+          touchedEdgeIds.delete(String(edge.id));
+        }
+      }
+    }
+  }
+
   assertBatchEdgeEndpoints(nodes, edges, touchedEdgeIds);
-  return { document, changed };
+  // changed 必须反映最终文档差异（而非是否执行过写操作）：同批内抵消的写入
+  // （如 create_edge 后 remove_edge）不得递增 revision / 写项目行。
+  return { document, changed: !canvasJsonEqual(original, document) };
 }

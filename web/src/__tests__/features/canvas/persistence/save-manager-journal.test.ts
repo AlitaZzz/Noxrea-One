@@ -32,8 +32,12 @@ import { changeSession } from "@/lib/session-lifecycle";
 
 import * as journal from "./journal-mock";
 
-function okResponse(revision: number): Response {
-  return new Response(JSON.stringify({ code: 0, data: { revision, mutationId: "m" } }), { status: 200 });
+function okResponse(revision: number, mutationId: string): Response {
+  return new Response(JSON.stringify({ code: 0, data: { revision, mutationId } }), { status: 200 });
+}
+
+function mutationIdOf(raw: unknown): string {
+  return (JSON.parse(String(raw)) as { mutationId: string }).mutationId;
 }
 
 function errorResponse(status: number, error: string, ctx?: Record<string, unknown>): Response {
@@ -91,8 +95,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   journal.resetJournalMock();
   mocks.revision = 7;
-  mocks.saveProjectOperationsRaw.mockImplementation(async () =>
-    okResponse((mocks.revision ?? 1) + 1),
+  mocks.saveProjectOperationsRaw.mockImplementation(async (_id, raw) =>
+    okResponse((mocks.revision ?? 1) + 1, mutationIdOf(raw)),
   );
   changeSession("user-1");
   saveManager.resetForProjectSwitch();
@@ -310,7 +314,7 @@ describe("会话开始重放", () => {
     expect(useCanvasStore.getState().nodes[0]).toMatchObject({ data: { label: "pending" } });
     expect(saveManager.getSavePhase()).not.toBe("saved");
 
-    pendingResponse.resolve(okResponse(8));
+    pendingResponse.resolve(okResponse(8, "m-12345678"));
     await flush();
     expect(saveManager.getSavePhase()).toBe("saved");
   });
@@ -657,7 +661,7 @@ describe("本地记录边界与降级", () => {
       updatedAt: Date.now(),
     });
     mocks.revision = 10;
-    mocks.saveProjectOperationsRaw.mockResolvedValueOnce(okResponse(8));
+    mocks.saveProjectOperationsRaw.mockResolvedValueOnce(okResponse(8, "m-12345678"));
 
     await adoptWithServerDoc([textNode("n1", "server")]);
 
@@ -689,7 +693,7 @@ describe("本地记录边界与降级", () => {
       updatedAt: Date.now(),
     });
     mocks.revision = 10;
-    mocks.saveProjectOperationsRaw.mockResolvedValueOnce(okResponse(8));
+    mocks.saveProjectOperationsRaw.mockResolvedValueOnce(okResponse(8, "m-12345678"));
 
     await adoptWithServerDoc([textNode("n1", "server")]);
 
@@ -715,7 +719,7 @@ describe("本地记录边界与降级", () => {
       updatedAt: Date.now(),
     });
     mocks.revision = 10;
-    mocks.saveProjectOperationsRaw.mockResolvedValueOnce(okResponse(8));
+    mocks.saveProjectOperationsRaw.mockResolvedValueOnce(okResponse(8, "m-12345678"));
 
     await adoptWithServerDoc([textNode("n1", "server")]);
 
@@ -809,5 +813,41 @@ describe("本地记录边界与降级", () => {
       data: { label: "local-edit" },
     });
     expect(useCanvasStore.getState().nodes[0]).toMatchObject({ data: { label: "local-edit" } });
+  });
+});
+
+
+describe("同版本 no-op 回执", () => {
+  it("批次快照等于当前服务端基线且本地有额外编辑：清除 pending 继续 diff，不进入恢复提示", async () => {
+    const snapshot = localDocWithLabel("pending");
+    seedRecord({
+      userId: "user-1",
+      projectId: "p1",
+      document: localDocWithLabel("extra"),
+      pending: {
+        version: 2,
+        mutationId: "m-12345678",
+        operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "server", value: "pending" }] }],
+        snapshot,
+        createdAt: Date.now(),
+      },
+      updatedAt: Date.now(),
+    });
+    mocks.revision = 10;
+    mocks.saveProjectOperationsRaw.mockResolvedValueOnce(okResponse(10, "m-12345678"));
+
+    await adoptWithServerDoc([textNode("n1", "pending")]);
+
+    expect(useSaveRecoveryStore.getState().open).toBe(false);
+    expect(saveManager.getSavePhase()).toBe("unsaved");
+    expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(100);
+    await flush();
+    expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(2);
+    expect(useCanvasStore.getState().nodes[0]).toMatchObject({ data: { label: "extra" } });
+    expect(saveManager.getSavePhase()).toBe("saved");
+    expect(mocks.revision).toBe(11);
+    expect(journal.journalRecords.size).toBe(0);
   });
 });

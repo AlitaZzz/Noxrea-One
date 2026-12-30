@@ -110,6 +110,14 @@ describe("Agent 工具四处注册一致性", () => {
     expect(webNodeKinds()).toEqual(serverNodeKinds());
   });
 
+  it("系统提示与工具描述不得与节点能力 / 删除语义冲突", () => {
+    const prompt = read(path.resolve(here, "../../../../services/agent/context-builder.ts"));
+    expect(prompt).not.toContain("编组节点");
+    const deleteTool = agentToolRegistry.get("delete_nodes");
+    expect(deleteTool?.description).toContain("连带删除其全部成员");
+    expect(deleteTool?.description).not.toContain("组节点只解除编组");
+  });
+
   /** 从 Meta.tsx 提取前端行为标志集合字面量 */
   function webBehaviorSet(setName: "TERMINAL_TOOLS" | "PROMOTE_TEXT_TOOLS"): string[] {
     const src = read(path.join(webToolsDir, "Meta.tsx"));

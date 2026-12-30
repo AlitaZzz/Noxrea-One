@@ -12,12 +12,17 @@
  * 本模块只承载归属原语，不依赖几何：组框几何（group-bounds）与整理布局
  * （tidy-layout）都建立在这里之上。
  */
+import {
+  isCanvasGroupNode,
+  orderCanvasGroupsBeforeMembers,
+  pruneCanvasEmptyGroups,
+} from "@leosa/shared/canvas-document";
+
 import type { AnyNode } from "@/features/canvas/types";
-import { NODE_TYPE } from "@/lib/constants";
 
 /** 是否为组节点（组不嵌套组，组节点恒为顶层容器） */
 export function isGroupNode(node: AnyNode): boolean {
-  return node.type === NODE_TYPE.GROUP;
+  return isCanvasGroupNode(node);
 }
 
 /**
@@ -45,14 +50,7 @@ export function groupMembers(nodes: AnyNode[], groupId: string): AnyNode[] {
  * 组的诞生自带成员，无合法空组阶段。
  */
 export function pruneEmptyGroups(nodes: AnyNode[]): AnyNode[] {
-  const membered = new Set<string>();
-  for (const n of nodes) {
-    const parentId = memberParentId(n);
-    if (parentId) membered.add(parentId);
-  }
-  const isPopulated = (n: AnyNode) => !isGroupNode(n) || membered.has(n.id);
-  if (nodes.every(isPopulated)) return nodes;
-  return nodes.filter(isPopulated);
+  return pruneCanvasEmptyGroups(nodes);
 }
 
 /**
@@ -67,15 +65,5 @@ export function pruneEmptyGroups(nodes: AnyNode[]): AnyNode[] {
  * 归属变化路径。
  */
 export function orderGroupsBeforeMembers(nodes: AnyNode[]): AnyNode[] {
-  const indexById = new Map(nodes.map((node, index) => [node.id, index] as const));
-  const ordered = nodes.every((node, index) => {
-    const parentId = memberParentId(node);
-    if (parentId === undefined) return true;
-    const parentIndex = indexById.get(parentId);
-    // 父不存在（幽灵 parentId）或父不是组（模型外数据）不构成顺序约束：
-    // 判定与修复都只针对组父，修复后不会留下判定仍不通过的顺序
-    return parentIndex === undefined || !isGroupNode(nodes[parentIndex]) || parentIndex < index;
-  });
-  if (ordered) return nodes;
-  return [...nodes.filter(isGroupNode), ...nodes.filter((node) => !isGroupNode(node))];
+  return orderCanvasGroupsBeforeMembers(nodes);
 }

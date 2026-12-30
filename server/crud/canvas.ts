@@ -1,8 +1,9 @@
 /**
  * 画布工程 CRUD。
  * 保留查询、创建、存在性探测与删除等单聚合操作，以及供写用例组合的事务内单表原语；
- * 编辑权租约、版本冲突与引用账本编排属于跨聚合用例，见 services/canvas/project-write。
+ * 编辑权租约、目标值收敛与引用账本编排属于跨聚合用例，见 services/canvas/project-write。
  */
+import { canonicalizeCanvasDocumentValue } from "@leosa/shared/canvas-document";
 import { prisma } from "@server/core/database/client";
 import { Prisma, type CanvasProject } from "@server/core/database/generated/client";
 import { withTransaction, type DbTx } from "@server/core/database/transaction";
@@ -77,13 +78,14 @@ export async function getProject(id: string, userId: string) {
  */
 export async function createProject(userId: string, data: { name: string }) {
   return withTransaction(async (tx) => {
-    const summary = deriveCanvasSummary({});
+    const emptyDocument = canonicalizeCanvasDocumentValue({});
+    const summary = deriveCanvasSummary(emptyDocument);
     const project = await tx.canvasProject.create({
       data: {
         id: newId(),
         userId,
         name: data.name,
-        canvasData: stringifyJson({}),
+        canvasData: stringifyJson(emptyDocument),
         nodeCount: summary.nodeCount,
         thumbnailSrc: summary.thumbnailSrc,
       },

@@ -93,18 +93,22 @@
    | `remove_edge` | `id`、`expected` | `expected` 为基线完整旧边对象 |
    | `set_field` | `field`、`value`、`before?` | `field` 限 `viewport` / `minimapVisible` / `snapEnabled` / `agentModel`；值校验沿用现行；`before` 编码同 2.1 |
 
-2.3 文档值比较统一使用规范 JSON 语义（对象键序无关、数组有序、无 `undefined` / 非有限数）；节点 / 边对象按存储的完整 JSON 比较，不忽略任何字段（当前文档模型不存在运行态字段或 `updatedAt`）。顶层的 `agentModel` 按文档规范化语义处理：缺失与 `null` 等价。
+2.3 文档值比较统一使用规范 JSON 语义（对象键序无关、数组有序、无 `undefined` / 非有限数）；节点 / 边对象按规范文档的完整 JSON 比较，不忽略任何字段（运行态 / 上传瞬态在规范化边界剥离，不进入比较与存储）。应用前顶层字段统一补齐规范化默认值（`viewport` `{x:0,y:0,zoom:1}`、`minimapVisible: true`、`snapEnabled: true`、`agentModel: null`），保证服务端历史空文档 / 缺字段文档与客户端规范化基线收敛；`set_field.before` 省略仍按「原始文档不存在该键」判定，不因默认值补齐改变语义；同一批内该字段一旦实际写入，后续省略 `before` 的写入不再按原始缺失放行（服务端先规范存储文档供全对象比较，应用输入保留原始缺失顶层键集合供该语义判定，结果再归一化落库；服务端 `changed` 以原始存储文档与规范化结果按规范 JSON 比较，规范化清理本身也计入实际变化）。`agentModel` 缺失与 `null` 等价：`set_field` 的 `before` 省略按 `null` 判定。
 
 2.4 客户端 `diffCanvasDocuments(before, after)`：
 
    - `patch_node.set` / `unset` 条目从 `before` 同路径取值生成 `before`（存在则带值含 `null`，不存在则省略）；`unset` 生成对象条目 `{ path, before? }`；
    - `remove_node.expected` 取 `before` 节点整对象；`replace_edge.expected` / `remove_edge.expected` 取 `before` 旧边整对象；`set_field.before` 取 `before` 顶层字段；
-   - 输出顺序保持「节点新增 / 修改 → 连线新增 / 替换 → 连线删除 → 节点删除 → 顶层字段」；被删除节点的关联边不生成 `remove_edge`（节点删除级联覆盖），因此「连线删除」只包含删除后两端节点仍保留的边；
+   - 输出顺序保持「节点新增 / 修改 → 连线新增 / 替换 → 连线删除 → 节点删除 → 顶层字段」；节点删除内部成员先于组（先显式校验成员 `expected` 再删除组，避免组级联绕过并发编辑冲突检测）；被删除节点的关联边不生成 `remove_edge`（节点删除级联覆盖），因此「连线删除」只包含删除后两端节点仍保留的边；
    - 每个条目基线相对同一已确认基线文档；前批只改其他路径 / 对象，分批后后续批次基线仍有效；同一路径 / 对象在一个 diff 中只出现一次（`patch_node` 内部路径无重叠）。
+
+2.5 **规范文档唯一实现**：`shared/canvas-document.ts` 的 `canonicalizeCanvasDocument` / `canonicalizeCanvasDocumentValue` 是客户端握手、本地记录恢复、前端 store 归一化与服务端项目写入 / 新建项目共用的唯一规范口径：JSON 克隆、剥离运行态键（含 `style.transition` 动画瞬态）与 `data.upload` 瞬态、移除遗留 `data.upload` 未解决上传占位及其关联边、清理空组及其关联边、归一化组节点与无效成员归属的 `parentId`、组先于成员排序、按节点连接能力裁剪无效边（组节点不具输入 / 输出连接能力）、补齐顶层默认字段并只保留 viewport 的 `x` / `y` / `zoom`（`set_field.viewport` 值同样只允许 `x` / `y` / `zoom`）。运行态上传占位（当前上传会话，无 `data.upload`）由保存器 `savableDocument` 在调用规范归一化前按运行态上传表剔除。节点类型常量与连接能力（`CANVAS_NODE_TYPES` / `acceptsCanvasNodeInput` / `acceptsCanvasNodeOutput` / `isCanvasGroupNode`）同文件共享，web 常量与节点注册表委托该口径，不保留第二份规范化或能力判断。
 
 ### 3. 逐操作应用与目标值收敛
 
 按数组顺序逐个应用；每个操作先读当前文档，再按以下规则：
+
+3.0 应用结果 `changed` 由最终文档与补齐默认值后的输入文档按规范 JSON 比较决定：同批内相互抵消的写入（如 create 后 remove）不算实际变化，不递增 revision。
 
 3.1 **`patch_node`**：节点不存在 → `canvas.object_missing`（不复活）。按列出顺序处理条目；写入规则沿用现行（中间层缺失逐级建普通对象、非普通对象 → `canvas.invalid_operation`）。
 
@@ -119,12 +123,12 @@
 
 3.2 **`create_node` / `create_edge`**：目标 id 不存在 → 追加并记为实际变更。目标 id 已存在：已存在对象与提交对象规范 JSON 相等 → 已满足（不覆盖、不改顺序）；不相等 → `canvas.object_conflict`。`create_edge` 的端点存在性由规则 4.2 最终不变量校验。
 
-3.3 **`set_field`**：当前字段值（`agentModel` 缺失按 `null` 规范化）与 `value` 规范 JSON 相等 → 已满足；否则当前字段符合 `before` 编码 → 写入；否则 → `canvas.field_conflict`（ctx 记录 `field`）。
+3.3 **`set_field`**：当前字段值（缺失按规范化默认值）与 `value` 规范 JSON 相等 → 已满足；否则当前字段符合 `before` 编码（省略=原始文档缺失该键，`agentModel` 省略按 `null`；提供=规范化当前值相等）→ 写入；否则 → `canvas.field_conflict`（ctx 记录 `field`）。
 
 3.4 **`remove_node`**：
 
    - 节点不存在 → 已满足（幂等删除）；
-   - 节点存在且与 `expected` 规范 JSON 相等 → 删除节点，并级联删除所有 `source === id || target === id` 的边；
+   - 节点存在且与 `expected` 规范 JSON 相等 → 按文档容器语义删除节点：目标为组时连带删除其全部成员；随后清理因本次删除失去全部成员的组（空组即删）；并级联删除所有以被移除节点为端点的边；
    - 节点存在但与 `expected` 不相等 → `canvas.field_conflict`（ctx 记录 `id`）。
    - 级联删除不要求客户端显式删边；并发新增到该节点的边随节点删除一并清理，不阻塞删除。
 
@@ -213,4 +217,10 @@
   - 测试更新：`server/__tests__/utils/canvas-operations.test.ts`、`schemas/canvas.test.ts`、`services/canvas/project-write.test.ts` + 真实 PostgreSQL 集成（含并发行锁）、路由测试、`app-json-limits.test.ts`；web 持久化 4 文件（diff / save-manager / journal / concurrency）全部通过。typecheck 通过；定向服务端测试与集成测试通过。全量回归与浏览器走查按收口时执行。
   - 2026-12-29 复审修复：补齐待同步批次 `version: 2` 字段与本地记录校验（缺少版本号的旧 pending 按无效处理，不重放旧批次，保留本地文档重新 diff），与规则 6.1 对齐；删除服务端未被调用的 `findCanvasMutationReceipt` 死代码；客户端保存器继续拒绝旧形状 pending。
   - 已同步修订 [canvas-save-operations-sync.md](canvas-save-operations-sync.md) 规则 3–6 / 7 相关形状、[canvas-file-ref-ledger-coverage.md](canvas-file-ref-ledger-coverage.md)、[canvas-save-status.md](canvas-save-status.md) 的交叉引用。
+  - 2026-12-30 复审修复：共享 `applyCanvasOperations` 应用前补齐顶层默认字段（修复新建项目 `{}` 首次 `set_field` 假冲突）、`changed` 改为最终文档比较（同批抵消不递增 revision）；`SaveManager` 校验响应 `mutationId` 回显、同版本 no-op 且本地有额外编辑时清除 pending 继续下一轮 diff（不再误入恢复提示）；删除客户端重复 `jsonValueEqual` 改用 shared `canvasJsonEqual`，服务端复用 `CanvasApplyResult`，清理死字段 / 过时校验与注释；补充共享与服务端回归测试。
   - 2026-12-30 预览走查（既有 77 节点画布 `mw8q2s4crl1nxe`，拦截 `PATCH /api/canvas/projects/{id}/operations` 与本地记录写入避免修改数据）：右键「创建副本」触发保存请求体含 `mutationId` / `lease` / `operations`（`create_node` 目标对象），Ctrl+Z 触发 `remove_node` 携带 `expected` 基线；请求节点对象不含选中 / 实测等运行态字段；保存状态「已保存」，本地保存记录确认后删除，刷新后恢复服务端 77 节点且无重复 / 缺失。浏览器未逐项复现冲突恢复 / 离线重放 / 旧 pending 记录场景（由服务端与持久化自动化测试覆盖）。按用户 2026-12-30 指示状态改为已实现（代码仍在工作区未提交）。
+  - 2026-12-30 根因改造：新增共享规范文档唯一实现 `canonicalizeCanvasDocumentValue` / `canonicalizeCanvasDocument`（运行态键与上传瞬态剥离、未解决上传占位与关联边移除、空组清理、组先于成员排序、按连接能力裁剪边、顶层默认字段补齐、viewport 仅保留 x/y/zoom）；前端握手、本地记录解析、保存器规范化、document store 归一化与服务端项目写入 / 新建项目统一接入，删除 web 侧重复的规范化与 JSON 比较实现；节点类型常量与输入 / 输出能力谓词下沉 `shared/canvas-document.ts`，web 常量与节点注册表委托共享口径；同步共享 / 服务端测试期望。
+  - 2026-12-30 复审根因修复：服务端写入在应用 operations 前保留原始存储文档缺失顶层键集合（应用输入先删除原始缺失键再交由共享 apply 补齐并记录 missingTopFields），修复历史 `{}` 文档 `set_field` 省略 before 误判冲突；应用结果再次共享规范化后落库并按规范 JSON 比较 changed；共享规范化新增剥离 `style.transition` 动画瞬态；`canonicalizeCanvasDocumentValue` 对非法 viewport 回落默认（校验入口仍拒绝非法文档）；补充服务端历史空文档 / 运行态字段落库与共享规范化回归测试。
+  - 2026-12-30 二次复审修复：服务端 `changed` 改为原始存储文档与规范化结果比较，与引用账本 diff 共用同一基线（规范化清理也计入实际变化并落库）；`applyInput` 保留原始缺失顶层键供 before 省略语义；补充历史空文档 / 非规范存储回归测试。 2026-12-30 复审根因修复：规范化跟踪全部被移除节点（上传占位与空组）并清理关联边；组节点无输入 / 输出连接能力，规范化删除组自身及无效成员归属的 `parentId`；同批 `set_field` 实际写入后消费缺失键标记，阻止后续省略 `before` 覆盖；`set_field.viewport` 拒绝 `x/y/zoom` 之外的键；同步修正服务端 CRUD Spec 的 revision CAS 旧描述。
+  - 2026-12-30 三次复审根因修复：`remove_node` 与文档容器语义对齐（删组连带成员、删除导致成员清空的组一并移除、级联清理全部被移除节点的关联边），避免服务端规范化校验因残留成员 `parentId` / 空组拒绝整批操作或分批删除失败；客户端与共享默认值统一取自 `CANVAS_DOCUMENT_DEFAULTS`。
+  - 2026-12-30 四次复审根因修复：`splitCanvasOperations` 增加最小依赖聚类（只链接新建组与首个成员挂入、空组移除与最后一个成员解绑 / 删除及传递依赖，使用并查集合并），避免中间批次出现空组 / 悬空 `parentId` 被服务端规范化校验拒绝，同时不把大组全部成员操作聚成超过协议上限的批次；`remove_node` 空组清理延迟到批末且限定为本次删除影响到的组，同批显式删组仍校验 `expected`、后续新建成员可重新填满该组，也不误删同批新建的空组；客户端 diff 节点删除改为成员先于组，保证并发编辑冲突按成员与组 `expected` 检出。

@@ -12,12 +12,15 @@
 import { hashFromStorageKey } from "@leosa/shared/url";
 import {
   applyCanvasOperations,
+  CANVAS_SET_FIELDS,
+  canvasJsonEqual,
   CanvasOperationRejectedError,
+  type CanvasApplyResult,
   type CanvasFieldConflictDetail,
   type CanvasOperationsRequest,
   type CanvasOperationsResponse,
 } from "@leosa/shared/canvas-operations";
-import { isValidCanvasDocument } from "@leosa/shared/canvas-document";
+import { canonicalizeCanvasDocument } from "@leosa/shared/canvas-document";
 import type { DbTx } from "@server/core/database/transaction";
 import { withUserWriteTx } from "@server/crud/user-write-lock";
 import {
@@ -177,10 +180,26 @@ export async function applyCanvasProjectOperations(
         }
         throw new CanvasMutationIdReusedError();
       }
-      // 克隆后应用：`row.canvasData` 必须保持保存前形态供引用账本 diff 比较
-      let result: { document: Record<string, unknown>; changed: boolean };
+      // 服务端存储文档先按共享规范归一化（顶层默认值 / 运行态字段 / 空组 / 边能力），
+      // 保证与客户端规范化基线同构，expected / before 全对象比较不会因表示差异误冲突。
+      const canonicalStored = canonicalizeCanvasDocument(row.canvasData);
+      if (canonicalStored === null) {
+        throw new CanvasOperationRejectedError(
+          "canvas.invalid_operation",
+          "stored canvas document is invalid",
+        );
+      }
+      // 克隆后应用：canonicalStored 已补齐默认值并与客户端基线同构；但 set_field.before
+      // 省略的语义取决于「原始存储文档是否缺少该键」，故应用输入先删去原始缺失的顶层键，
+      // 让共享 apply 捕获 missingTopFields 后再补齐默认值。应用结果再归一化，保证落库
+      // 文档恒为规范形态（运行态键 / 空组 / 边能力不会随操作写入）。
+      const applyInput = structuredClone(canonicalStored);
+      for (const field of CANVAS_SET_FIELDS) {
+        if (row.canvasData[field] === undefined) delete applyInput[field];
+      }
+      let result: CanvasApplyResult;
       try {
-        result = applyCanvasOperations(structuredClone(row.canvasData), input.operations);
+        result = applyCanvasOperations(applyInput, input.operations);
       } catch (error) {
         if (error instanceof CanvasOperationRejectedError && error.reason === "canvas.field_conflict") {
           throw new CanvasFieldConflictError(row.revision, error.detail ?? {});
@@ -188,16 +207,52 @@ export async function applyCanvasProjectOperations(
         throw error;
       }
       // 写入后的文档必须仍可被客户端加载（与握手 / 本地记录解析同一信任边界）
-      if (!isValidCanvasDocument(result.document)) {
+      const canonicalResult = canonicalizeCanvasDocument(result.document);
+      if (!canonicalResult) {
         throw new CanvasOperationRejectedError(
           "canvas.invalid_operation",
           "operations 应用后的画布文档不符合最小结构",
         );
       }
+      // 操作写入的实体必须本身满足画布规范（空组 / 上传占位 / 组归属 / 连接能力 /
+      // 运行态字段）：否则规范化会在响应前静默裁掉，调用方误以为写入成功
+      const resultNodes = Array.isArray(result.document.nodes) ? result.document.nodes : [];
+      const canonicalNodes = new Map(
+        (Array.isArray(canonicalResult.nodes) ? canonicalResult.nodes : [])
+          .filter((node): node is Record<string, unknown> => typeof node === "object" && node !== null)
+          .map((node) => [String(node.id), node] as const),
+      );
+      for (const rawNode of resultNodes) {
+        const node = rawNode as Record<string, unknown>;
+        const canonicalNode = canonicalNodes.get(String(node.id));
+        if (!canonicalNode || !canvasJsonEqual(node, canonicalNode)) {
+          throw new CanvasOperationRejectedError(
+            "canvas.invalid_operation",
+            `节点 ${String(node.id)} 不符合画布规范（空组 / 上传占位 / 归属或运行态字段非法）`,
+          );
+        }
+      }
+      const resultEdges = Array.isArray(result.document.edges) ? result.document.edges : [];
+      const canonicalEdges = new Map(
+        (Array.isArray(canonicalResult.edges) ? canonicalResult.edges : [])
+          .filter((edge): edge is Record<string, unknown> => typeof edge === "object" && edge !== null)
+          .map((edge) => [String(edge.id), edge] as const),
+      );
+      for (const rawEdge of resultEdges) {
+        const edge = rawEdge as Record<string, unknown>;
+        const canonicalEdge = canonicalEdges.get(String(edge.id));
+        if (!canonicalEdge || !canvasJsonEqual(edge, canonicalEdge)) {
+          throw new CanvasOperationRejectedError(
+            "canvas.invalid_operation",
+            `连线 ${String(edge.id)} 不符合连接能力或端点规范`,
+          );
+        }
+      }
+      const changed = !canvasJsonEqual(row.canvasData, canonicalResult);
       let revision = row.revision;
-      if (result.changed) {
+      if (changed) {
         const updated = await writeProjectRowWithLedgersTx(tx, userId, row, {
-          canvasData: result.document,
+          canvasData: canonicalResult,
         });
         if (!updated) return null;
         revision = updated.revision;

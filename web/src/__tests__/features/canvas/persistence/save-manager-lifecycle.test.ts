@@ -31,8 +31,12 @@ import { changeSession } from "@/lib/session-lifecycle";
 
 import * as journal from "./journal-mock";
 
-function okResponse(revision: number): Response {
-  return new Response(JSON.stringify({ code: 0, data: { revision, mutationId: "m" } }), { status: 200 });
+function okResponse(revision: number, mutationId: string): Response {
+  return new Response(JSON.stringify({ code: 0, data: { revision, mutationId } }), { status: 200 });
+}
+
+function mutationIdOf(raw: unknown): string {
+  return (JSON.parse(String(raw)) as { mutationId: string }).mutationId;
 }
 
 function deferred<T>() {
@@ -77,8 +81,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   journal.resetJournalMock();
   mocks.revision = 7;
-  mocks.saveProjectOperationsRaw.mockImplementation(async () =>
-    okResponse((mocks.revision ?? 1) + 1),
+  mocks.saveProjectOperationsRaw.mockImplementation(async (_id, raw) =>
+    okResponse((mocks.revision ?? 1) + 1, mutationIdOf(raw)),
   );
   changeSession("user-1");
   saveManager.resetForProjectSwitch();
@@ -251,7 +255,7 @@ describe("页面生命周期（无 keepalive）", () => {
     expect(journal.journalRecords.get("user-1:p1")?.pending).not.toBeNull();
     expect(dispatchBeforeUnload()).toBe(false);
 
-    pending.resolve(okResponse(8));
+    pending.resolve(okResponse(8, mutationIdOf(mocks.saveProjectOperationsRaw.mock.calls.at(-1)![1])));
     await flush();
     expect(saveManager.getSavePhase()).toBe("saved");
     expect(dispatchBeforeUnload()).toBe(false);

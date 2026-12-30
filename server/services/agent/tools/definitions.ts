@@ -14,7 +14,7 @@ import { z } from "zod/v4";
 import { agentToolRegistry, type AgentToolDefinition } from "./registry";
 
 // 工具 kind 枚举是 LLM 契约，须与 web/src/features/canvas/agent/tools/executors.ts 的 TOOL_NODE_KINDS 保持一致（跨包无法共享类型）
-const NODE_KINDS = ["text", "image", "video", "audio", "director", "group"] as const;
+const NODE_KINDS = ["text", "image", "video", "audio", "director"] as const;
 
 /** intent 参数：模型每次调用的一句话说明，透传给前端聊天面板展示（工具行文案） */
 const INTENT_DESC =
@@ -26,7 +26,7 @@ const createNodeItemSchema = z.object({
   kind: z.enum(NODE_KINDS).describe("节点类型"),
   content: z.string().optional().describe("text 节点的正文内容"),
   prompt: z.string().optional().describe("image/video/audio 节点的生成提示词"),
-  title: z.string().optional().describe("节点标题（group 为组名）"),
+  title: z.string().optional().describe("节点标题"),
   params: z
     .record(z.string(), z.unknown())
     .optional()
@@ -52,7 +52,7 @@ const CREATE_NODE_TOOL: AgentToolDefinition = {
     "在画布上创建一个或多个节点。\n" +
     "用户未指定数量时默认创建 1 个节点；需要的节点数量不受限制，全部放在一次调用中传入即可（不要分批）。\n" +
     "kind 语义：text=文本便签（content 为正文）；image=图片节点（prompt 为生成提示词）；" +
-    "video=视频节点（prompt 为生成提示词）；audio=音频节点（prompt 预留）；director=导演台；group=编组容器（title 为组名）。\n" +
+    "video=视频节点（prompt 为生成提示词）；audio=音频节点（prompt 预留）；director=导演台。\n" +
     "image/video 节点只预填提示词，不会自动生成内容，用户会自行点击生成——不要在文字里复述提示词。\n" +
     "用户提到生成参数（比例、分辨率、时长、张数等）时，image/video 节点必须在创建时通过 params 传入（如 {\"ratio\":\"9:16\"}），" +
     "不要把参数写进提示词文本，也不要只口头声称已设置。参数按当前模型目录选项的 schema / 视频模式校验：不支持的值自动取最接近档位（ratio）或默认值，结果中会逐项说明。\n" +
@@ -96,7 +96,7 @@ const UPDATE_NODE_TOOL: AgentToolDefinition = {
 
 const DELETE_NODES_TOOL: AgentToolDefinition = {
   name: "delete_nodes",
-  description: "删除一个或多个节点（连线会一并移除，组节点只解除编组不删成员）。不可恢复，谨慎使用；提交后客户端会先向用户请求确认。",
+  description: "删除一个或多个节点（连线会一并移除；删除组节点会连带删除其全部成员，不会只解除编组）。不可恢复，谨慎使用；提交后客户端会先向用户请求确认。",
   zodSchema: z.object({
     intent: intentSchema,
     nodeIds: z.array(z.string().min(1)).min(1).describe("要删除的节点 id 列表"),
