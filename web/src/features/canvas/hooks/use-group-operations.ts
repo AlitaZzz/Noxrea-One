@@ -1,11 +1,10 @@
 /**
- * 节点编组 / 取消编组 hook 与归属变换纯函数。
+ * 节点编组 / 取消编组直接动作与归属变换纯函数。
  *
- * 监听 canvas:group-nodes / canvas:ungroup-nodes / canvas:node-action(layout) 事件：
  * - 编组：计算包围盒建组节点，选中节点经 attachNodesToGroup 挂入（parentId +
  *   组内相对坐标），旧组因此变空的按「空组即删」清理；
  * - 解组：detachGroupMembers 把成员还原为顶层绝对坐标并剥离 parentId，清理组
- *   的连线（组不可连）；
+ *   的连线（组不可连），并保留原本选中的非组节点；
  * - 组内布局（宫格/水平/垂直/智能）：成员在组内相对空间重排，组框按内容收缩
  *   到最小包围（布局是唯一允许组框收缩的路径）；算法在 shared/group-layout。
  */
@@ -119,7 +118,7 @@ export function groupSelectedNodes(): void {
   );
 
   store.setNodes(pruneEmptyGroups([groupNode, ...updatedNodes]), {
-    forceHistory: true,
+    history: { kind: "step" },
   });
   setNodeSelection([groupNode.id]);
   markDirtyImmediate();
@@ -135,7 +134,8 @@ export function ungroupSelectedNodes(): void {
     groupMembers(allNodes, group.id).map((member) => member.id),
   );
 
-  withHistoryBatch(() => {
+  const removedIds = new Set(selectedGroup.map((g) => g.id));
+  withHistoryBatch((history) => {
     const store = useCanvasStore.getState();
     let newNodes = [...store.nodes];
 
@@ -144,15 +144,18 @@ export function ungroupSelectedNodes(): void {
       newNodes = newNodes.filter((n) => n.id !== group.id);
     }
 
-    const removedIds = new Set(selectedGroup.map((g) => g.id));
     const newEdges = store.edges.filter(
       (e) => !removedIds.has(e.source) && !removedIds.has(e.target),
     );
 
-    store.setNodes(newNodes);
-    store.setEdges(newEdges);
+    store.setNodes(newNodes, { history });
+    store.setEdges(newEdges, { history });
   });
-  setNodeSelection(detachedMemberIds);
+  // 解组只替换被解组的组：原本选中的非组节点保持选中，成员加入选区
+  const nextSelection = new Set(selectedIds);
+  for (const id of removedIds) nextSelection.delete(id);
+  for (const id of detachedMemberIds) nextSelection.add(id);
+  setNodeSelection(nextSelection);
   markDirtyImmediate();
 }
 
@@ -176,6 +179,6 @@ export function arrangeGroupLayout(nodeId: string, mode?: CanvasLayoutMode): voi
     return n;
   });
 
-  store.setNodes(newNodes, { forceHistory: true });
+  store.setNodes(newNodes, { history: { kind: "step" } });
   markDirtyImmediate();
 }

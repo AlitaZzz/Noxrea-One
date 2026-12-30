@@ -170,6 +170,19 @@ describe("useCanvasKeyboard", () => {
     expect(useCanvasRuntimeStore.getState().selectedEdgeIds.size).toBe(0);
   });
 
+  it("gesture connecting blocks document shortcuts but still lets Escape clear selection", () => {
+    useCanvasStore.getState().dispatchInteraction({ type: "connect-start" });
+    renderHook(() => useCanvasKeyboard(), { wrapper: ShellWrapper });
+
+    fireEvent.keyDown(document.body, { key: "Delete" });
+    expect(useCanvasStore.getState().nodes).toHaveLength(1);
+    expect(useCanvasRuntimeStore.getState().selectedNodeIds.has("selected")).toBe(true);
+
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(useCanvasRuntimeStore.getState().selectedNodeIds.size).toBe(0);
+    expect(useCanvasRuntimeStore.getState().selectedEdgeIds.size).toBe(0);
+  });
+
   it("pastes marked clipboard HTML synchronously without reading the system clipboard", () => {
     resetCanvas();
     renderHook(() => useCanvasKeyboard(), { wrapper: ShellWrapper });

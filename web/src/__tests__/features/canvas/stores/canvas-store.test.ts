@@ -81,7 +81,7 @@ beforeEach(() => {
 describe("实体补丁撤销 / 重做", () => {
   it("离散新增 → 撤销移除节点 → 重做恢复，同一实体引用保持", () => {
     const a = topLevel("a");
-    useCanvasStore.getState().addNodes([a], { forceHistory: true });
+    useCanvasStore.getState().addNodes([a], { history: { kind: "step" } });
     expect(useCanvasStore.getState().nodes.map((n) => n.id)).toEqual(["a"]);
     expect(useHistoryStore.getState().undoStack.length).toBe(1);
 
@@ -95,10 +95,10 @@ describe("实体补丁撤销 / 重做", () => {
   });
 
   it("连线 → 删边 → 一次撤销恢复边、重做回到无边", () => {
-    useCanvasStore.getState().addNodes([topLevel("n0"), topLevel("n1")], { skipHistory: true });
+    useCanvasStore.getState().addNodes([topLevel("n0"), topLevel("n1")], { history: { kind: "skip" } });
     const edge = { id: "e1", source: "n0", target: "n1" } as Edge;
-    useCanvasStore.getState().setEdges([edge], { forceHistory: true });
-    useCanvasStore.getState().removeEdges(["e1"], { forceHistory: true });
+    useCanvasStore.getState().setEdges([edge], { history: { kind: "step" } });
+    useCanvasStore.getState().removeEdges(["e1"], { history: { kind: "step" } });
     expect(useCanvasStore.getState().edges).toHaveLength(0);
 
     expect(undoAction()).toBe(true);
@@ -108,7 +108,7 @@ describe("实体补丁撤销 / 重做", () => {
   });
 
   it("创建 → 位移：第一次撤销只回退位移，第二次回退创建；重做逐步前进", () => {
-    useCanvasStore.getState().addNodes([topLevel("n0")], { forceHistory: true });
+    useCanvasStore.getState().addNodes([topLevel("n0")], { history: { kind: "step" } });
     useCanvasStore.getState().updateNodeVisual("n0", { position: { x: 500, y: 200 } });
     expect(useCanvasStore.getState().nodes[0]!.position).toEqual({ x: 500, y: 200 });
     expect(useHistoryStore.getState().undoStack.length).toBe(2);
@@ -125,10 +125,10 @@ describe("实体补丁撤销 / 重做", () => {
   });
 
   it("多步撤销 / 重做回环：不丢节点数据、顺序与连线", () => {
-    useCanvasStore.getState().addNodes([topLevel("a"), topLevel("b")], { forceHistory: true });
-    useCanvasStore.getState().setEdges([{ id: "e1", source: "a", target: "b" } as Edge], { forceHistory: true });
-    useCanvasStore.getState().updateNodeData("a", { label: "changed" }, undefined, { forceHistory: true });
-    useCanvasStore.getState().removeNodes(["b"], { forceHistory: true });
+    useCanvasStore.getState().addNodes([topLevel("a"), topLevel("b")], { history: { kind: "step" } });
+    useCanvasStore.getState().setEdges([{ id: "e1", source: "a", target: "b" } as Edge], { history: { kind: "step" } });
+    useCanvasStore.getState().updateNodeData("a", { label: "changed" }, undefined, { history: { kind: "step" } });
+    useCanvasStore.getState().removeNodes(["b"], { history: { kind: "step" } });
     expect(useCanvasStore.getState().nodes.map((n) => n.id)).toEqual(["a"]);
     expect(useCanvasStore.getState().edges).toHaveLength(0);
 
@@ -152,7 +152,7 @@ describe("实体补丁撤销 / 重做", () => {
   });
 
   it("运行态选区 / 测量变化不产生历史条目，也不进入文档节点", () => {
-    useCanvasStore.getState().addNodes([topLevel("n0")], { forceHistory: true });
+    useCanvasStore.getState().addNodes([topLevel("n0")], { history: { kind: "step" } });
     const depth = useHistoryStore.getState().undoStack.length;
     useCanvasRuntimeStore.getState().setSelectedNodeIds(["n0"]);
     useCanvasRuntimeStore.getState().setMeasured("n0", { width: 20, height: 20 });
@@ -170,7 +170,7 @@ describe("实体补丁撤销 / 重做", () => {
     };
     useCanvasStore.setState({ nodes: [node as unknown as AnyNode] });
     resetHistoryRecorderForTests({ nodes: [node as unknown as AnyNode], edges: [] });
-    useCanvasStore.getState().updateNodeData("img1", { src: "new_url" }, undefined, { forceHistory: true });
+    useCanvasStore.getState().updateNodeData("img1", { src: "new_url" }, undefined, { history: { kind: "step" } });
     expect((useCanvasStore.getState().nodes[0]!.data as ImageNodeData).src).toBe("new_url");
 
     expect(undoAction()).toBe(true);
@@ -194,7 +194,7 @@ describe("实体补丁撤销 / 重做", () => {
     resetHistoryRecorderForTests({ nodes: [cleanNode as unknown as AnyNode], edges: [] });
     const uploadVersion = 1001;
     useCanvasRuntimeStore.getState().setUpload("img1", { uploading: false, version: uploadVersion });
-    useCanvasStore.getState().updateNodeData("img1", { label: "uploading" }, undefined, { forceHistory: true });
+    useCanvasStore.getState().updateNodeData("img1", { label: "uploading" }, undefined, { history: { kind: "step" } });
     expect(getNodeUpload("img1")?.version).toBe(1001);
 
     let resolveUpload!: (value: string) => void;
@@ -267,7 +267,7 @@ describe("删除节点时同步清空节点级 UI 态", () => {
   it("删除正展开的图片节点后展开态清空（撤销复活时不再带着展开态）", () => {
     useCanvasStore.setState({ nodes: [makeImageNode("img1")], multiExpandedNodeId: "img1" });
 
-    useCanvasStore.getState().removeNodes(["img1"], { skipHistory: true });
+    useCanvasStore.getState().removeNodes(["img1"], { history: { kind: "skip" } });
 
     expect(useCanvasStore.getState().nodes).toHaveLength(0);
     expect(useCanvasStore.getState().multiExpandedNodeId).toBeNull();
@@ -282,7 +282,7 @@ describe("删除节点时同步清空节点级 UI 态", () => {
       frameCaptureNodeId: "n4",
     });
 
-    useCanvasStore.getState().removeNodes(["n1", "n2", "n3", "n4"], { skipHistory: true });
+    useCanvasStore.getState().removeNodes(["n1", "n2", "n3", "n4"], { history: { kind: "skip" } });
 
     const s = useCanvasStore.getState();
     expect(s.annotatingNodeId).toBeNull();
@@ -298,7 +298,7 @@ describe("删除节点时同步清空节点级 UI 态", () => {
       croppingNodeId: "tl",
     });
 
-    useCanvasStore.getState().removeNodes(["tl"], { skipHistory: true });
+    useCanvasStore.getState().removeNodes(["tl"], { history: { kind: "skip" } });
 
     const s = useCanvasStore.getState();
     expect(s.nodes).toHaveLength(0);
@@ -315,7 +315,7 @@ describe("删除节点时同步清空节点级 UI 态", () => {
       annotatingNodeId: "keep",
     });
 
-    useCanvasStore.getState().removeNodes(["doomed"], { skipHistory: true });
+    useCanvasStore.getState().removeNodes(["doomed"], { history: { kind: "skip" } });
 
     const s = useCanvasStore.getState();
     expect(s.nodes.map((n) => n.id)).toEqual(["keep"]);
@@ -328,7 +328,7 @@ describe("removeNodes 级联：空组即删与删组连带成员（容器型）"
   it("删除组的最后一个成员时组一并删除（空组即删）", () => {
     useCanvasStore.setState({ nodes: [group("g"), member("a", "g")] });
 
-    useCanvasStore.getState().removeNodes(["a"], { skipHistory: true });
+    useCanvasStore.getState().removeNodes(["a"], { history: { kind: "skip" } });
 
     expect(useCanvasStore.getState().nodes.map((n) => n.id)).toEqual([]);
   });
@@ -338,7 +338,7 @@ describe("removeNodes 级联：空组即删与删组连带成员（容器型）"
       nodes: [group("g"), member("a", "g"), member("b", "g")],
     });
 
-    useCanvasStore.getState().removeNodes(["a"], { skipHistory: true });
+    useCanvasStore.getState().removeNodes(["a"], { history: { kind: "skip" } });
 
     expect(useCanvasStore.getState().nodes.map((n) => n.id)).toEqual(["g", "b"]);
   });
@@ -348,7 +348,7 @@ describe("removeNodes 级联：空组即删与删组连带成员（容器型）"
       nodes: [group("g"), member("a", "g"), member("b", "g")],
     });
 
-    useCanvasStore.getState().removeNodes(["g"], { skipHistory: true });
+    useCanvasStore.getState().removeNodes(["g"], { history: { kind: "skip" } });
 
     expect(useCanvasStore.getState().nodes.map((n) => n.id)).toEqual([]);
   });
@@ -362,7 +362,7 @@ describe("removeNodes 级联：空组即删与删组连带成员（容器型）"
       ],
     });
 
-    useCanvasStore.getState().removeNodes(["g"], { skipHistory: true });
+    useCanvasStore.getState().removeNodes(["g"], { history: { kind: "skip" } });
 
     expect(useCanvasStore.getState().edges).toEqual([]);
   });
@@ -375,7 +375,7 @@ describe("removeNodes 级联：空组即删与删组连带成员（容器型）"
       ],
     });
 
-    useCanvasStore.getState().removeNodes(["g1", "a"], { skipHistory: true });
+    useCanvasStore.getState().removeNodes(["g1", "a"], { history: { kind: "skip" } });
 
     expect(useCanvasStore.getState().nodes.map((n) => n.id)).toEqual(["g2", "b"]);
   });
@@ -385,7 +385,7 @@ describe("removeNodes 级联：空组即删与删组连带成员（容器型）"
       nodes: [group("g"), member("a", "g"), member("b", "g")],
     });
 
-    useCanvasStore.getState().removeNodes(["g", "a"], { skipHistory: true });
+    useCanvasStore.getState().removeNodes(["g", "a"], { history: { kind: "skip" } });
 
     expect(useCanvasStore.getState().nodes.map((n) => n.id)).toEqual([]);
   });
@@ -393,7 +393,7 @@ describe("removeNodes 级联：空组即删与删组连带成员（容器型）"
   it("撤销补丁完整回放级联删除前的现场（组与成员一起复活）", () => {
     useCanvasStore.setState({ nodes: [group("g"), member("a", "g")] });
     resetHistoryRecorderForTests({ nodes: useCanvasStore.getState().nodes, edges: [] });
-    useCanvasStore.getState().removeNodes(["a"], { forceHistory: true });
+    useCanvasStore.getState().removeNodes(["a"], { history: { kind: "step" } });
     expect(useCanvasStore.getState().nodes).toHaveLength(0);
 
     expect(undoAction()).toBe(true);
@@ -573,7 +573,7 @@ describe("removeNodes 级联：空组即删与删组连带成员（容器型）"
     useCanvasStore.setState({ nodes: [groupNode, child] });
     useUploadProgressStore.getState().begin("child", 1);
 
-    useCanvasStore.getState().removeNodes(["g"], { skipHistory: true });
+    useCanvasStore.getState().removeNodes(["g"], { history: { kind: "skip" } });
 
     expect(useUploadProgressStore.getState().byNodeId.has("child")).toBe(false);
   });
@@ -687,7 +687,7 @@ describe("updateNodeVisual（事件总线拆除后的单写通道）", () => {
   function addNode(id: string) {
     useCanvasStore.getState().addNodes(
       [{ id, position: { x: 0, y: 0 }, data: { label: "old", keep: 1 }, style: { width: 100 } }] as never,
-      { skipHistory: true },
+      { history: { kind: "skip" } },
     );
   }
 
@@ -714,7 +714,7 @@ describe("updateNodeVisual（事件总线拆除后的单写通道）", () => {
 
   it("无 position 时委托 updateNodeData；skipHistory 透传 → 不压历史栈", () => {
     addNode("v2");
-    useCanvasStore.getState().updateNodeVisual("v2", { data: { label: "edited" }, skipHistory: true });
+    useCanvasStore.getState().updateNodeVisual("v2", { data: { label: "edited" }, history: { kind: "skip" } });
     const n = useCanvasStore.getState().nodes.find((x) => x.id === "v2")!;
     expect(n.data).toMatchObject({ label: "edited", keep: 1 });
     expect(useHistoryStore.getState().undoStack.length).toBe(0);
@@ -722,7 +722,7 @@ describe("updateNodeVisual（事件总线拆除后的单写通道）", () => {
 
   it("对照：历史路径可达——updateNodeData forceHistory 压栈恰一次", () => {
     addNode("v2b");
-    useCanvasStore.getState().updateNodeData("v2b", { label: "edited" }, undefined, { forceHistory: true });
+    useCanvasStore.getState().updateNodeData("v2b", { label: "edited" }, undefined, { history: { kind: "step" } });
     expect(useHistoryStore.getState().undoStack.length).toBe(1);
   });
 
@@ -764,8 +764,8 @@ describe("节点顺序不变量：组先于成员（store 写入边界统一归�
   });
 
   it("addNodes 追加的成员同样归一化（批量加入不依赖调用方顺序）", () => {
-    useCanvasStore.getState().addNodes([topLevel("t1")], { skipHistory: true });
-    useCanvasStore.getState().addNodes([member("m1", "g1"), group("g1")], { skipHistory: true });
+    useCanvasStore.getState().addNodes([topLevel("t1")], { history: { kind: "skip" } });
+    useCanvasStore.getState().addNodes([member("m1", "g1"), group("g1")], { history: { kind: "skip" } });
 
     expect(useCanvasStore.getState().nodes.map((n) => n.id)).toEqual(["g1", "t1", "m1"]);
   });
@@ -785,8 +785,8 @@ describe("压栈通道二分与批量守卫（Spec: canvas-undo-redo-integrity�
   }
 
   it("forceHistory 绕过节流必定压栈（同一毫秒内连续两次都入栈）", () => {
-    useCanvasStore.getState().addNodes([node("a")], { forceHistory: true });
-    useCanvasStore.getState().updateNodeData("a", { label: "b" }, undefined, { forceHistory: true });
+    useCanvasStore.getState().addNodes([node("a")], { history: { kind: "step" } });
+    useCanvasStore.getState().updateNodeData("a", { label: "b" }, undefined, { history: { kind: "step" } });
     expect(useHistoryStore.getState().undoStack.length).toBe(2);
   });
 
@@ -797,106 +797,100 @@ describe("压栈通道二分与批量守卫（Spec: canvas-undo-redo-integrity�
     });
     useCanvasStore.getState().addEdges(
       [{ id: "new", source: "b", target: "a" } as Edge],
-      { forceHistory: true },
+      { history: { kind: "step" } },
     );
     expect(useCanvasStore.getState().edges.map((e) => e.id)).toEqual(["existing", "new"]);
     expect(useHistoryStore.getState().undoStack.length).toBe(1);
   });
 
   it("skipHistory 始终跳过压栈", () => {
-    useCanvasStore.getState().addNodes([node("a")], { skipHistory: true });
-    useCanvasStore.getState().updateNodeData("a", { label: "b" }, undefined, { skipHistory: true });
-    useCanvasStore.getState().updateNodeVisual("a", { data: { label: "c" }, skipHistory: true });
-    useCanvasStore.getState().addEdges([{ id: "e", source: "a", target: "b" } as Edge], { skipHistory: true });
+    useCanvasStore.getState().addNodes([node("a")], { history: { kind: "skip" } });
+    useCanvasStore.getState().updateNodeData("a", { label: "b" }, undefined, { history: { kind: "skip" } });
+    useCanvasStore.getState().updateNodeVisual("a", { data: { label: "c" }, history: { kind: "skip" } });
+    useCanvasStore.getState().addEdges([{ id: "e", source: "a", target: "b" } as Edge], { history: { kind: "skip" } });
     expect(useHistoryStore.getState().undoStack.length).toBe(0);
   });
 
   it("updateNodeVisual 的 forceHistory 透传到压栈判定（非 position 路径）", () => {
-    useCanvasStore.getState().addNodes([node("a")], { forceHistory: true });
-    useCanvasStore.getState().updateNodeVisual("a", { data: { label: "renamed" }, forceHistory: true });
+    useCanvasStore.getState().addNodes([node("a")], { history: { kind: "step" } });
+    useCanvasStore.getState().updateNodeVisual("a", { data: { label: "renamed" }, history: { kind: "step" } });
     expect(useHistoryStore.getState().undoStack.length).toBe(2);
   });
 
   it("批量守卫：批量内多次压栈调用只让首次生效，整批一条撤销", () => {
-    useCanvasStore.getState().addNodes([node("a"), node("b")], { skipHistory: true });
-    withHistoryBatch(() => {
-      useCanvasStore.getState().removeNodes(["a"], { forceHistory: true });
-      useCanvasStore.getState().removeEdges([], { forceHistory: true });
+    useCanvasStore.getState().addNodes([node("a"), node("b")], { history: { kind: "skip" } });
+    withHistoryBatch((history) => {
+      useCanvasStore.getState().removeNodes(["a"], { history });
+      useCanvasStore.getState().removeEdges([], { history });
     });
     expect(useHistoryStore.getState().undoStack.length).toBe(1);
   });
 
   it("批量内写入后回滚到基线：移除空条目，不残留无效撤销步", () => {
-    useCanvasStore.getState().addNodes([node("a")], { skipHistory: true });
+    useCanvasStore.getState().addNodes([node("a")], { history: { kind: "skip" } });
     resetHistoryRecorderForTests({ nodes: useCanvasStore.getState().nodes, edges: [] });
-    withHistoryBatch(() => {
-      useCanvasStore.getState().addNodes([node("b")]);
-      useCanvasStore.getState().removeNodes(["b"]);
+    withHistoryBatch((history) => {
+      useCanvasStore.getState().addNodes([node("b")], { history });
+      useCanvasStore.getState().removeNodes(["b"], { history });
     });
     expect(useHistoryStore.getState().undoStack).toHaveLength(0);
   });
 
   it("批量内全为 skipHistory 写入时不产生任何压栈", () => {
-    useCanvasStore.getState().addNodes([node("a")], { skipHistory: true });
+    useCanvasStore.getState().addNodes([node("a")], { history: { kind: "skip" } });
     withHistoryBatch(() => {
-      useCanvasStore.getState().updateNodeData("a", { label: "b" }, undefined, { skipHistory: true });
+      useCanvasStore.getState().updateNodeData("a", { label: "b" }, undefined, { history: { kind: "skip" } });
     });
     expect(useHistoryStore.getState().undoStack.length).toBe(0);
   });
 
   it("会话级批量守卫：跨多次写入只产生一条历史，释放后恢复独立压栈", () => {
-    useCanvasStore.getState().addNodes([node("a")], { skipHistory: true });
+    useCanvasStore.getState().addNodes([node("a")], { history: { kind: "skip" } });
     const owner = beginSessionHistoryBatch("session-a");
     useCanvasStore.getState().updateNodeData("a", { label: "first" }, undefined, {
-      forceHistory: true,
-      historyScope: "session-a",
+      history: { kind: "scope", scope: "session-a", force: true },
     });
     useCanvasStore.getState().updateNodeData("a", { label: "second" }, undefined, {
-      forceHistory: true,
-      historyScope: "session-a",
+      history: { kind: "scope", scope: "session-a", force: true },
     });
     expect(useHistoryStore.getState().undoStack.length).toBe(1);
     endSessionHistoryBatch(owner, "session-a");
-    useCanvasStore.getState().updateNodeData("a", { label: "third" }, undefined, { forceHistory: true });
+    useCanvasStore.getState().updateNodeData("a", { label: "third" }, undefined, { history: { kind: "step" } });
     expect(useHistoryStore.getState().undoStack.length).toBe(2);
   });
 
   it("会话级时间线批量只合并同 scope，不吞掉导出节点等无关历史", () => {
-    useCanvasStore.getState().addNodes([node("a")], { skipHistory: true });
+    useCanvasStore.getState().addNodes([node("a")], { history: { kind: "skip" } });
     const owner = beginSessionHistoryBatch(TIMELINE_SYNC_HISTORY_SCOPE);
-    useCanvasStore.getState().addNodes([node("output")], { forceHistory: true });
+    useCanvasStore.getState().addNodes([node("output")], { history: { kind: "step" } });
     useCanvasStore.getState().updateNodeData("a", { label: "timeline" }, undefined, {
-      forceHistory: true,
-      historyScope: TIMELINE_SYNC_HISTORY_SCOPE,
+      history: { kind: "scope", scope: TIMELINE_SYNC_HISTORY_SCOPE, force: true },
     });
     useCanvasStore.getState().updateNodeData("a", { label: "timeline-2" }, undefined, {
-      forceHistory: true,
-      historyScope: TIMELINE_SYNC_HISTORY_SCOPE,
+      history: { kind: "scope", scope: TIMELINE_SYNC_HISTORY_SCOPE, force: true },
     });
     expect(useHistoryStore.getState().undoStack.length).toBe(2);
     endSessionHistoryBatch(owner, TIMELINE_SYNC_HISTORY_SCOPE);
   });
 
   it("重复释放会话批量不会泄漏深度", () => {
-    useCanvasStore.getState().addNodes([node("a")], { skipHistory: true });
+    useCanvasStore.getState().addNodes([node("a")], { history: { kind: "skip" } });
     const owner = beginSessionHistoryBatch("session-b");
     endSessionHistoryBatch(owner, "session-b");
     endSessionHistoryBatch(owner, "session-b");
-    useCanvasStore.getState().updateNodeData("a", { label: "first" }, undefined, { forceHistory: true });
+    useCanvasStore.getState().updateNodeData("a", { label: "first" }, undefined, { history: { kind: "step" } });
     expect(useHistoryStore.getState().undoStack.length).toBe(1);
   });
 
   it("错误 owner 释放不应误关真实会话批量", () => {
     const owner = beginSessionHistoryBatch("session-c");
     endSessionHistoryBatch(Symbol("wrong-owner"), "session-c");
-    useCanvasStore.getState().addNodes([node("a")], { forceHistory: true });
+    useCanvasStore.getState().addNodes([node("a")], { history: { kind: "step" } });
     useCanvasStore.getState().updateNodeData("a", { label: "x" }, undefined, {
-      forceHistory: true,
-      historyScope: "session-c",
+      history: { kind: "scope", scope: "session-c", force: true },
     });
     useCanvasStore.getState().updateNodeData("a", { label: "y" }, undefined, {
-      forceHistory: true,
-      historyScope: "session-c",
+      history: { kind: "scope", scope: "session-c", force: true },
     });
     // 会话批量写回必须从「打开编辑器前」的文档基线起算，而不是无关写入之后的状态。
     const sessionEntry = useHistoryStore.getState().undoStack[1];
@@ -907,15 +901,15 @@ describe("压栈通道二分与批量守卫（Spec: canvas-undo-redo-integrity�
   });
 
   it("批量 fn 抛错也配对退出：深度不泄漏，后续压栈不受批量影响", () => {
-    useCanvasStore.getState().addNodes([node("a")], { skipHistory: true });
+    useCanvasStore.getState().addNodes([node("a")], { history: { kind: "skip" } });
     expect(() =>
-      withHistoryBatch(() => {
-        useCanvasStore.getState().removeNodes(["a"], { forceHistory: true });
+      withHistoryBatch((history) => {
+        useCanvasStore.getState().removeNodes(["a"], { history });
         throw new Error("boom");
       })
     ).toThrow("boom");
     // 批量已结束（finally 配对）：下一次离散写入正常独立压栈
-    useCanvasStore.getState().addNodes([node("b")], { forceHistory: true });
+    useCanvasStore.getState().addNodes([node("b")], { history: { kind: "step" } });
     expect(useHistoryStore.getState().undoStack.length).toBe(2);
   });
 });
@@ -948,6 +942,15 @@ describe("画布交互状态机：框选提交与拖动恢复", () => {
 
     dispatchInteraction({ type: "node-drag-stop" });
     expect(useCanvasStore.getState().interaction).toEqual({ mode: "box-selected" });
+  });
+
+  it("真正切换项目时交互状态复位 idle，避免遗留手势模式锁死撤销守卫", () => {
+    useCanvasStore.getState().restoreFromProject("owner-a", { nodes: [] });
+    useCanvasStore.getState().dispatchInteraction({ type: "selection-start" });
+    expect(useCanvasStore.getState().interaction).toEqual({ mode: "box-selecting" });
+
+    useCanvasStore.getState().restoreFromProject("owner-b", { nodes: [] });
+    expect(useCanvasStore.getState().interaction).toEqual({ mode: "idle" });
   });
 
   it("框选进行中拖动仍恢复 box-selecting，点击后回到 idle", () => {

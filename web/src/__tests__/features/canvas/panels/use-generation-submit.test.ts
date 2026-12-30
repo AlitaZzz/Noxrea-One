@@ -383,10 +383,10 @@ describe("预生成快照注册表（Spec: canvas-undo-redo-integrity）", () =>
 
   it("非栈顶（提交后另有操作入栈）时仍可按 token 移除空占位条目，其他条目不受影响", () => {
     const depth = useHistoryStore.getState().undoStack.length;
-    const token = beginHistoryTransaction({ reserve: true, absorbSkip: true });
+    const token = beginHistoryTransaction({ reserve: true });
     registerPreGenEntry("task-x", token);
     // 空占位条目已入栈；随后另有离散操作压在它上面
-    useCanvasStore.getState().updateNodeData("n1", { probe: "b" }, undefined, { forceHistory: true });
+    useCanvasStore.getState().updateNodeData("n1", { probe: "b" }, undefined, { history: { kind: "step" } });
     expect(useHistoryStore.getState().undoStack.length).toBe(depth + 2);
 
     popPreGenSnapshot("task-x");
@@ -395,7 +395,7 @@ describe("预生成快照注册表（Spec: canvas-undo-redo-integrity）", () =>
   });
 
   it("clearPreGenSnapshots 清空注册表：pop 不再产生任何效果", () => {
-    const token = beginHistoryTransaction({ reserve: true, absorbSkip: true });
+    const token = beginHistoryTransaction({ reserve: true });
     registerPreGenEntry("task-x", token);
     const depth = useHistoryStore.getState().undoStack.length;
     clearPreGenSnapshots();

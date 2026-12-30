@@ -65,6 +65,8 @@ export function useCanvasKeyboard() {
     function onPaste(e: ClipboardEvent) {
       // 媒体编辑面板打开时画布整体让出键盘与剪贴板；面板内输入框自行处理粘贴
       if (inputBlocked || isMediaEditorOpen()) return;
+      const mode = useCanvasStore.getState().interaction.mode;
+      if (mode === "dragging-nodes" || mode === "box-selecting" || mode === "connecting") return;
       if (isEditableTarget(e.target) || isFloatingLayerTarget(e.target)) return;
 
       if (!e.clipboardData) return;
@@ -123,6 +125,17 @@ export function useCanvasKeyboard() {
       const state = useCanvasStore.getState();
       if (inputBlocked || isMediaEditorOpen()) return;
       if (isFloatingLayerTarget(e.target)) return;
+      // 拖拽 / 框选 / 连线手势期间键盘不改变文档与历史（手势结束时统一提交一条记录）；
+      // Escape 只清选区 / 结束会话，不触碰文档与历史，仍需放行（批量连线拖拽自身在
+      // 捕获阶段处理 Escape 取消会话并阻止本守卫继续清选区）。
+      if (
+        state.interaction.mode === "dragging-nodes" ||
+        state.interaction.mode === "box-selecting" ||
+        state.interaction.mode === "connecting"
+      ) {
+        if (e.key === "Escape") clearSelection();
+        return;
+      }
 
       const mod = e.ctrlKey || e.metaKey;
       // 文本节点编辑态例外：Tiptap 内部历史被禁用（undoRedo: false），画布 store

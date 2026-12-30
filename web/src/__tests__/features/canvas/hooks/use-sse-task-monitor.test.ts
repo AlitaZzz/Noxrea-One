@@ -43,8 +43,12 @@ import {
   subscribeGenerationTaskSuccess,
 } from "@/features/canvas/notifications/generation-completion-tracker";
 import { registerPreGenEntry } from "@/features/canvas/panels/use-generation-submit";
+import { redoAction, undoAction } from "@/features/canvas/shared/canvas-edit-actions";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
-import { beginHistoryTransaction, withHistoryToken } from "@/features/canvas/stores/history-recorder";
+import {
+  beginHistoryTransaction,
+  resetHistoryRecorderForTests,
+} from "@/features/canvas/stores/history-recorder";
 import { useHistoryStore } from "@/features/canvas/stores/history-store";
 import { changeSession } from "@/lib/session-lifecycle";
 
@@ -77,6 +81,22 @@ function deferredResponse() {
     },
   });
   return { response: { ok: true, body } as unknown as Response, close };
+}
+
+function controlledSseResponse() {
+  let streamController!: ReadableStreamDefaultController<Uint8Array>;
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      streamController = controller;
+    },
+  });
+  return {
+    response: { ok: true, body } as unknown as Response,
+    send: (frames: string[]) => {
+      for (const frame of frames) streamController.enqueue(encoder.encode(frame));
+    },
+    close: () => streamController.close(),
+  };
 }
 
 const terminalFrame = (evt: TaskStatusEvent) =>
@@ -155,6 +175,425 @@ describe("useSseTaskMonitor", () => {
     expect(useHistoryStore.getState().undoStack.length).toBe(0);
   });
 
+  it("生成期间用户编辑节点：结果同步进中间条目，撤销编辑不回退结果且不复活进行中绑定", async () => {
+    addWatchedNode("n1", "t1");
+    resetHistoryRecorderForTests({
+      nodes: useCanvasStore.getState().nodes,
+      edges: [],
+    });
+    const token = beginHistoryTransaction({ reserve: true });
+    registerPreGenEntry("t1", token);
+    useCanvasStore.getState().updateNodeVisual("n1", {
+      position: { x: 50, y: 60 },
+      history: { kind: "step" },
+    });
+    expect(useHistoryStore.getState().undoStack).toHaveLength(2);
+
+    mocks.streamGenerationTask.mockResolvedValue(
+      sseResponse(terminalFrame({
+        taskId: "t1",
+        status: "completed",
+        resultKeys: ["01900000-0000-7000-8000-000000000001/aa/x.png"],
+        resultSizes: [123],
+      })),
+    );
+
+    renderHook(() => useSseTaskMonitor(notif));
+    await waitFor(() => {
+      const data = useCanvasStore.getState().nodes[0]!.data as Record<string, unknown>;
+      expect(data.src).toBe("01900000-0000-7000-8000-000000000001/aa/x.png");
+      expect(data.naturalWidth).toBe(100);
+    });
+
+    expect(undoAction()).toBe(true);
+    const undone = useCanvasStore.getState().nodes[0]!;
+    expect(undone.position).toEqual({ x: 0, y: 0 });
+    expect((undone.data as Record<string, unknown>).src).toBe(
+      "01900000-0000-7000-8000-000000000001/aa/x.png",
+    );
+    expect((undone.data as Record<string, unknown>).taskBinding).toBeUndefined();
+
+    expect(redoAction()).toBe(true);
+    const redone = useCanvasStore.getState().nodes[0]!;
+    expect(redone.position).toEqual({ x: 50, y: 60 });
+    expect((redone.data as Record<string, unknown>).src).toBe(
+      "01900000-0000-7000-8000-000000000001/aa/x.png",
+    );
+  });
+
+  it("生成期间用户编辑 + 可重试下载失败：撤销编辑恢复完整失败绑定", async () => {
+    addWatchedNode("n1", "t1", {
+      taskBinding: { taskId: "t1", status: "processing", pendingAction: "image-generate", startedAt: 1000 },
+    });
+    resetHistoryRecorderForTests({
+      nodes: useCanvasStore.getState().nodes,
+      edges: [],
+    });
+    const token = beginHistoryTransaction({ reserve: true });
+    registerPreGenEntry("t1", token);
+    useCanvasStore.getState().updateNodeVisual("n1", {
+      position: { x: 50, y: 60 },
+      history: { kind: "step" },
+    });
+
+    mocks.streamGenerationTask.mockResolvedValue(
+      sseResponse(terminalFrame({
+        taskId: "t1",
+        status: "failed",
+        error: "生成结果下载超时",
+        errorCode: "generation.download_timeout",
+        canRetryDownload: true,
+      })),
+    );
+    renderHook(() => useSseTaskMonitor(notif));
+    await waitFor(() => {
+      const data = useCanvasStore.getState().nodes[0]!.data as Record<string, unknown>;
+      expect((data.taskBinding as Record<string, unknown> | undefined)?.retryable).toBe(true);
+    });
+
+    expect(undoAction()).toBe(true);
+    const node = useCanvasStore.getState().nodes[0]!;
+    expect(node.position).toEqual({ x: 0, y: 0 });
+    expect((node.data as Record<string, unknown>).taskBinding).toMatchObject({
+      taskId: "t1",
+      status: "failed",
+      pendingAction: "image-generate",
+      startedAt: 1000,
+      errorCode: "generation.download_timeout",
+      error: "生成结果下载超时",
+      retryable: true,
+    });
+  });
+
+  it("完成结果探测期间节点被删除：结果事务仍定稿，撤销删除恢复结果并可继续撤销生成", async () => {
+    useCanvasStore.setState({
+      nodes: [{ id: "n1", type: "image-node", position: { x: 0, y: 0 }, data: { label: "base" } }] as never,
+      edges: [],
+    });
+    resetHistoryRecorderForTests({ nodes: useCanvasStore.getState().nodes, edges: [] });
+    const token = beginHistoryTransaction({ reserve: true });
+    registerPreGenEntry("t1", token);
+    useCanvasStore.getState().updateNodeData(
+      "n1",
+      { taskBinding: { taskId: "t1", status: "processing", startedAt: 1000 } },
+      undefined,
+      { history: { kind: "transaction", token } },
+    );
+    let resolveDims!: (dims: { w: number; h: number }) => void;
+    mocks.loadMediaDimensions.mockReturnValue(new Promise((resolve) => {
+      resolveDims = resolve;
+    }));
+    mocks.streamGenerationTask.mockResolvedValue(
+      sseResponse(terminalFrame({
+        taskId: "t1",
+        status: "completed",
+        resultKeys: ["01900000-0000-7000-8000-000000000001/aa/probe.png"],
+        resultSizes: [123],
+      })),
+    );
+    renderHook(() => useSseTaskMonitor(notif));
+    await waitFor(() => {
+      const data = useCanvasStore.getState().nodes[0]!.data as Record<string, unknown>;
+      expect(data.src).toBe("01900000-0000-7000-8000-000000000001/aa/probe.png");
+    });
+
+    useCanvasStore.getState().removeNodes(["n1"], { history: { kind: "step" } });
+    await act(async () => {
+      resolveDims({ w: 100, h: 50 });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await waitFor(() => {
+      expect(useHistoryStore.getState().undoStack.some((entry) => entry.pending)).toBe(false);
+    });
+
+    expect(undoAction()).toBe(true);
+    const restored = useCanvasStore.getState().nodes[0]!;
+    expect((restored.data as Record<string, unknown>).src).toBe(
+      "01900000-0000-7000-8000-000000000001/aa/probe.png",
+    );
+    expect(undoAction()).toBe(true);
+    const beforeGeneration = useCanvasStore.getState().nodes[0]!;
+    expect((beforeGeneration.data as Record<string, unknown>).src).toBeUndefined();
+    expect((beforeGeneration.data as Record<string, unknown>).taskBinding).toBeUndefined();
+  });
+
+  it("删除生成中节点期间终态到达：保留事务，撤销删除后结果仍落入历史", async () => {
+    useCanvasStore.setState({
+      nodes: [{ id: "n1", type: "image-node", position: { x: 0, y: 0 }, data: { label: "base" } }] as never,
+      edges: [],
+    });
+    resetHistoryRecorderForTests({ nodes: useCanvasStore.getState().nodes, edges: [] });
+    const token = beginHistoryTransaction({ reserve: true });
+    registerPreGenEntry("t1", token);
+    useCanvasStore.getState().updateNodeData(
+      "n1",
+      { taskBinding: { taskId: "t1", status: "processing", startedAt: 1000 } },
+      undefined,
+      { history: { kind: "transaction", token } },
+    );
+    const stream = controlledSseResponse();
+    mocks.streamGenerationTask.mockResolvedValue(stream.response);
+    mocks.fetchTasksStatus.mockResolvedValue([
+      {
+        taskId: "t1",
+        status: "completed",
+        resultKeys: ["01900000-0000-7000-8000-000000000001/bb/revive.png"],
+        resultSizes: [9],
+      },
+    ]);
+    renderHook(() => useSseTaskMonitor(notif));
+    await waitFor(() => expect(mocks.streamGenerationTask).toHaveBeenCalledTimes(1));
+
+    useCanvasStore.getState().removeNodes(["n1"], { history: { kind: "step" } });
+    await act(async () => {
+      stream.send(terminalFrame({
+        taskId: "t1",
+        status: "completed",
+        resultKeys: ["01900000-0000-7000-8000-000000000001/bb/revive.png"],
+        resultSizes: [9],
+      }));
+      stream.close();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(useCanvasStore.getState().nodes).toHaveLength(0);
+    expect(useHistoryStore.getState().undoStack.some((entry) => entry.pending)).toBe(true);
+
+    expect(undoAction()).toBe(true);
+    expect((useCanvasStore.getState().nodes[0]!.data as Record<string, unknown>).taskBinding).toMatchObject({
+      taskId: "t1",
+      status: "processing",
+    });
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+    });
+    await waitFor(() => {
+      const data = useCanvasStore.getState().nodes[0]!.data as Record<string, unknown>;
+      expect(data.src).toBe("01900000-0000-7000-8000-000000000001/bb/revive.png");
+    });
+    await waitFor(() => {
+      expect(useHistoryStore.getState().undoStack.some((entry) => entry.pending)).toBe(false);
+    });
+    expect(undoAction()).toBe(true);
+    expect((useCanvasStore.getState().nodes[0]!.data as Record<string, unknown>).src).toBeUndefined();
+  });
+
+  it("重试再次可重试失败：更早的首轮失败条目同步最新失败绑定", async () => {
+    useCanvasStore.setState({
+      nodes: [{ id: "n1", type: "image-node", position: { x: 0, y: 0 }, data: { label: "base" } }] as never,
+      edges: [],
+    });
+    resetHistoryRecorderForTests({ nodes: useCanvasStore.getState().nodes, edges: [] });
+    const firstToken = beginHistoryTransaction({ reserve: true });
+    registerPreGenEntry("t1", firstToken);
+    useCanvasStore.getState().updateNodeData(
+      "n1",
+      { taskBinding: { taskId: "t1", status: "processing", pendingAction: "image-generate", startedAt: 1000 } },
+      undefined,
+      { history: { kind: "transaction", token: firstToken } },
+    );
+    mocks.streamGenerationTask.mockResolvedValue(
+      sseResponse(terminalFrame({
+        taskId: "t1",
+        status: "failed",
+        error: "首次下载失败",
+        errorCode: "generation.download_timeout",
+        canRetryDownload: true,
+      })),
+    );
+    renderHook(() => useSseTaskMonitor(notif));
+    await waitFor(() => {
+      const data = useCanvasStore.getState().nodes[0]!.data as Record<string, unknown>;
+      expect(data.taskBinding).toMatchObject({ status: "failed", error: "首次下载失败" });
+    });
+    expect(useHistoryStore.getState().undoStack).toHaveLength(1);
+
+    const retryToken = beginHistoryTransaction({ reserve: true });
+    registerPreGenEntry("t1", retryToken, { retry: true });
+    useCanvasStore.getState().updateNodeData(
+      "n1",
+      { taskBinding: { taskId: "t1", status: "processing", pendingAction: "image-generate", startedAt: 2000 } },
+      undefined,
+      { history: { kind: "transaction", token: retryToken } },
+    );
+    mocks.fetchTasksStatus.mockResolvedValue([
+      {
+        taskId: "t1",
+        status: "failed",
+        error: "再次下载失败",
+        errorCode: "generation.download_failed",
+        canRetryDownload: true,
+      },
+    ]);
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+    });
+    await waitFor(() => {
+      const data = useCanvasStore.getState().nodes[0]!.data as Record<string, unknown>;
+      expect(data.taskBinding).toMatchObject({
+        status: "failed",
+        startedAt: 2000,
+        error: "再次下载失败",
+      });
+    });
+
+    expect(useHistoryStore.getState().undoStack).toHaveLength(1);
+    const firstFailure = useHistoryStore.getState().undoStack[0]!;
+    const after = firstFailure.patch.nodes?.changes.find((change) => change.id === "n1")?.after;
+    expect((after?.data as Record<string, unknown> | undefined)?.taskBinding).toMatchObject({
+      taskId: "t1",
+      status: "failed",
+      startedAt: 2000,
+      error: "再次下载失败",
+    });
+    expect(undoAction()).toBe(true);
+    expect((useCanvasStore.getState().nodes[0]!.data as Record<string, unknown>).taskBinding).toBeUndefined();
+    expect(redoAction()).toBe(true);
+    expect((useCanvasStore.getState().nodes[0]!.data as Record<string, unknown>).taskBinding).toMatchObject({
+      startedAt: 2000,
+      error: "再次下载失败",
+    });
+  });
+
+  it("SSE 与对账重复送达可重试失败：不向更早历史快照写入失败绑定", async () => {
+    useCanvasStore.setState({
+      nodes: [{ id: "n1", type: "image-node", position: { x: 0, y: 0 }, data: { label: "base" } }] as never,
+      edges: [],
+    });
+    resetHistoryRecorderForTests({ nodes: useCanvasStore.getState().nodes, edges: [] });
+    useCanvasStore.getState().updateNodeData("n1", { label: "old" }, undefined, { history: { kind: "step" } });
+    const token = beginHistoryTransaction({ reserve: true });
+    registerPreGenEntry("t1", token);
+    useCanvasStore.getState().updateNodeData(
+      "n1",
+      { taskBinding: { taskId: "t1", status: "processing", pendingAction: "image-generate", startedAt: 1000 } },
+      undefined,
+      { history: { kind: "transaction", token } },
+    );
+
+    let resolveStatus!: (events: TaskStatusEvent[]) => void;
+    mocks.fetchTasksStatus.mockReturnValue(new Promise<TaskStatusEvent[]>((resolve) => {
+      resolveStatus = resolve;
+    }));
+    const stream = controlledSseResponse();
+    mocks.streamGenerationTask.mockResolvedValue(stream.response);
+    renderHook(() => useSseTaskMonitor(notif));
+    await waitFor(() => expect(mocks.streamGenerationTask).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+    });
+    await waitFor(() => expect(mocks.fetchTasksStatus).toHaveBeenCalledTimes(1));
+
+    const failedEvent: TaskStatusEvent = {
+      taskId: "t1",
+      status: "failed",
+      error: "生成结果下载超时",
+      errorCode: "generation.download_timeout",
+      canRetryDownload: true,
+    };
+    await act(async () => {
+      stream.send(terminalFrame(failedEvent));
+      stream.close();
+    });
+    await waitFor(() => {
+      const data = useCanvasStore.getState().nodes[0]!.data as Record<string, unknown>;
+      expect((data.taskBinding as Record<string, unknown> | undefined)?.retryable).toBe(true);
+    });
+
+    await act(async () => {
+      resolveStatus([failedEvent]);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const olderEntry = useHistoryStore.getState().undoStack[0]!;
+    const change = olderEntry.patch.nodes?.changes.find((item) => item.id === "n1");
+    expect(change?.before && (change.before.data as Record<string, unknown>).taskBinding).toBeUndefined();
+    expect(change?.after && (change.after.data as Record<string, unknown>).taskBinding).toBeUndefined();
+    expect(useHistoryStore.getState().undoStack).toHaveLength(2);
+  });
+
+  it("重试下载再次可重试失败：取消重试事务，不产生额外撤销步", async () => {
+    addWatchedNode("n1", "t1", {
+      taskBinding: {
+        taskId: "t1",
+        status: "failed",
+        pendingAction: "image-generate",
+        startedAt: 1000,
+        errorCode: "generation.download_timeout",
+        error: "生成结果下载超时",
+        retryable: true,
+      },
+    });
+    resetHistoryRecorderForTests({ nodes: useCanvasStore.getState().nodes, edges: [] });
+    const token = beginHistoryTransaction({ reserve: true });
+    registerPreGenEntry("t1", token, { retry: true });
+    useCanvasStore.getState().updateNodeData(
+      "n1",
+      { taskBinding: { taskId: "t1", status: "processing", pendingAction: "image-generate", startedAt: 2000 } },
+      undefined,
+      { history: { kind: "transaction", token } },
+    );
+    mocks.streamGenerationTask.mockResolvedValue(
+      sseResponse(terminalFrame({
+        taskId: "t1",
+        status: "failed",
+        error: "仍下载失败",
+        errorCode: "generation.download_failed",
+        canRetryDownload: true,
+      })),
+    );
+    renderHook(() => useSseTaskMonitor(notif));
+    await waitFor(() => {
+      const data = useCanvasStore.getState().nodes[0]!.data as Record<string, unknown>;
+      expect(data.taskBinding).toMatchObject({
+        taskId: "t1",
+        status: "failed",
+        startedAt: 2000,
+        retryable: true,
+      });
+    });
+    expect(useHistoryStore.getState().undoStack).toHaveLength(0);
+    expect(useHistoryStore.getState().undoStack.some((entry) => entry.pending)).toBe(false);
+  });
+
+  it("刷新后无预生成 token 的任务：结果同步进生成期间用户编辑快照", async () => {
+    addWatchedNode("n1", "t1", {
+      taskBinding: { taskId: "t1", status: "processing", startedAt: 1000 },
+    });
+    resetHistoryRecorderForTests({ nodes: useCanvasStore.getState().nodes, edges: [] });
+    useCanvasStore.getState().updateNodeVisual("n1", {
+      position: { x: 50, y: 60 },
+      history: { kind: "step" },
+    });
+    mocks.streamGenerationTask.mockResolvedValue(
+      sseResponse(terminalFrame({
+        taskId: "t1",
+        status: "completed",
+        resultKeys: ["01900000-0000-7000-8000-000000000001/aa/reload.png"],
+        resultSizes: [123],
+      })),
+    );
+    renderHook(() => useSseTaskMonitor(notif));
+    await waitFor(() => {
+      const data = useCanvasStore.getState().nodes[0]!.data as Record<string, unknown>;
+      expect(data.src).toBe("01900000-0000-7000-8000-000000000001/aa/reload.png");
+    });
+    await waitFor(() => expect(useHistoryStore.getState().undoStack.some((entry) => entry.pending)).toBe(false));
+
+    expect(undoAction()).toBe(true);
+    const undone = useCanvasStore.getState().nodes[0]!;
+    expect(undone.position).toEqual({ x: 0, y: 0 });
+    expect((undone.data as Record<string, unknown>).src).toBe(
+      "01900000-0000-7000-8000-000000000001/aa/reload.png",
+    );
+    expect(redoAction()).toBe(true);
+    const redone = useCanvasStore.getState().nodes[0]!;
+    expect(redone.position).toEqual({ x: 50, y: 60 });
+    expect((redone.data as Record<string, unknown>).src).toBe(
+      "01900000-0000-7000-8000-000000000001/aa/reload.png",
+    );
+  });
+
   it("SSE 文本终态：resultText 经 textToTiptapHtml 回填 content", async () => {
     useCanvasStore.setState({
       nodes: [
@@ -229,16 +668,16 @@ describe("useSseTaskMonitor", () => {
       nodes: [{ id: "c1", type: "text-node", position: { x: 0, y: 0 }, data: {} }] as never,
     });
     expect(useHistoryStore.getState().undoStack.length).toBe(0);
-    useCanvasStore.getState().updateNodeData("c1", { content: "x" }, undefined, { forceHistory: true });
+    useCanvasStore.getState().updateNodeData("c1", { content: "x" }, undefined, { history: { kind: "step" } });
     expect(useHistoryStore.getState().undoStack.length).toBe(1);
   });
 
   it("SSE 失败终态弹出预生成快照（注册表接线，Spec: canvas-undo-redo-integrity 规则 5）", async () => {
     addWatchedNode("n1", "t1");
     // 模拟提交收尾：开启预生成占位事务 + 绑定写入（skipHistory 归入事务）+ 注册表登记
-    const token = beginHistoryTransaction({ reserve: true, absorbSkip: true });
-    withHistoryToken(token, () => {
-      useCanvasStore.getState().updateNodeData("n1", { probe: "bound" }, undefined, { skipHistory: true });
+    const token = beginHistoryTransaction({ reserve: true });
+    useCanvasStore.getState().updateNodeData("n1", { probe: "bound" }, undefined, {
+      history: { kind: "transaction", token },
     });
     registerPreGenEntry("t1", token);
     const depth = useHistoryStore.getState().undoStack.length;
@@ -260,9 +699,9 @@ describe("useSseTaskMonitor", () => {
 
   it("下载失败可重试时保留预生成快照，重试成功后仍可由撤销移除结果", async () => {
     addWatchedNode("n1", "t1");
-    const token = beginHistoryTransaction({ reserve: true, absorbSkip: true });
-    withHistoryToken(token, () => {
-      useCanvasStore.getState().updateNodeData("n1", { probe: "bound" }, undefined, { skipHistory: true });
+    const token = beginHistoryTransaction({ reserve: true });
+    useCanvasStore.getState().updateNodeData("n1", { probe: "bound" }, undefined, {
+      history: { kind: "transaction", token },
     });
     registerPreGenEntry("t1", token);
     const depth = useHistoryStore.getState().undoStack.length;
@@ -293,8 +732,10 @@ describe("useSseTaskMonitor", () => {
       const data = useCanvasStore.getState().nodes[0].data as Record<string, unknown>;
       expect((data.taskBinding as Record<string, unknown> | undefined)?.retryable).toBe(true);
     });
-    // 可重试失败不弹出预生成快照（任务仍可能成功）
+    // 可重试失败不弹出预生成快照（任务仍可能成功），但条目必须定稿为非 pending，
+    // 不得以活动占位永久阻塞撤销
     expect(useHistoryStore.getState().undoStack.length).toBe(depth);
+    expect(useHistoryStore.getState().undoStack[0]?.pending).toBeFalsy();
 
     // 模拟点击重试 → 终态成功
     act(() => {
@@ -302,7 +743,7 @@ describe("useSseTaskMonitor", () => {
         "n1",
         { taskBinding: { taskId: "t1", status: "processing", startedAt: Date.now() } },
         undefined,
-        { skipHistory: true },
+        { history: { kind: "skip" } },
       );
     });
     await waitFor(() => expect(mocks.streamGenerationTask).toHaveBeenCalledTimes(2), { timeout: 6000 });
@@ -371,7 +812,7 @@ describe("useSseTaskMonitor", () => {
         "n1",
         { taskBinding: { taskId: "t1", status: "processing", startedAt: 2000 } },
         undefined,
-        { skipHistory: true },
+        { history: { kind: "skip" } },
       );
     });
 
@@ -436,7 +877,7 @@ describe("useSseTaskMonitor", () => {
         "n1",
         { taskBinding: { taskId: "t1", status: "processing", startedAt: Date.now() } },
         undefined,
-        { skipHistory: true },
+        { history: { kind: "skip" } },
       );
     });
     await waitFor(() => expect(mocks.streamGenerationTask).toHaveBeenCalledTimes(2), { timeout: 6000 });
@@ -487,7 +928,7 @@ describe("useSseTaskMonitor", () => {
           },
         },
         undefined,
-        { skipHistory: true },
+        { history: { kind: "skip" } },
       );
     });
 

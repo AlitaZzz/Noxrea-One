@@ -15,8 +15,22 @@ import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useAppFeedback } from "@/components/ui/use-app-feedback";
 import { generationApi } from "@/features/canvas/api/generation-api";
+import {
+  generationNoticeKindForNodeType,
+  generationPromptFromNodeData,
+  observeActiveGenerationTask,
+} from "@/features/canvas/notifications/generation-completion-tracker";
+import { registerPreGenEntry } from "@/features/canvas/panels/use-generation-submit";
 import { resolveTaskError } from "@/features/canvas/shared/task-error";
-import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
+import {
+  flushAndWait,
+  getCanvasProjectId,
+  useCanvasStore,
+} from "@/features/canvas/stores/canvas-store";
+import {
+  beginHistoryTransaction,
+  cancelHistoryTransaction,
+} from "@/features/canvas/stores/history-recorder";
 import type { TaskBinding } from "@/lib/types/canvas";
 
 interface Props {
@@ -52,23 +66,63 @@ export default function GenerationDownloadFailedOverlay({ nodeId, taskBinding }:
       const currentBinding = current
         ? (current.data as { taskBinding?: TaskBinding }).taskBinding
         : undefined;
-      if (currentBinding?.taskId !== taskBinding.taskId || currentBinding.status !== "failed") {
+      if (
+        !current ||
+        currentBinding?.taskId !== taskBinding.taskId ||
+        currentBinding.status !== "failed"
+      ) {
+        // 重试已让服务端重新开始下载，但本前端已无节点 / 绑定可消费结果：
+        // 主动取消，避免孤儿任务无人接收。同一 taskId 已由新的 processing / pending
+        // 绑定接管（如并发重试）时仍有消费者，不得误取消。
+        const ownedByActiveBinding =
+          current !== undefined &&
+          currentBinding?.taskId === taskBinding.taskId &&
+          (currentBinding.status === "processing" || currentBinding.status === "pending");
+        if (!ownedByActiveBinding) {
+          void generationApi.cancelGenerationTask(taskBinding.taskId).catch(() => {});
+        }
         return;
       }
-      // 切回处理中：SSE 监控按 pending/processing 重新订阅；保留 taskId 与动作，重置 startedAt
-      useCanvasStore.getState().updateNodeData(
-        nodeId,
-        {
-          taskBinding: {
-            taskId: taskBinding.taskId,
-            status: "processing",
-            pendingAction: taskBinding.pendingAction,
-            startedAt: Date.now(),
+      // 重试开启新一轮预生成事务：重试成功的结果作为独立撤销步，撤销一次回到
+      // 本次可重试失败态；再次可重试失败 / 取消由终态处理取消该占位。
+      const historyToken = beginHistoryTransaction({ reserve: true });
+      let registered = false;
+      try {
+        // 切回处理中：SSE 监控按 pending/processing 重新订阅；保留 taskId 与动作，重置 startedAt
+        useCanvasStore.getState().updateNodeData(
+          nodeId,
+          {
+            taskBinding: {
+              taskId: taskBinding.taskId,
+              status: "processing",
+              pendingAction: taskBinding.pendingAction,
+              startedAt: Date.now(),
+            },
           },
-        },
-        undefined,
-        { skipHistory: true, saveIntent: "immediate" },
-      );
+          undefined,
+          { history: { kind: "transaction", token: historyToken }, saveIntent: "immediate" },
+        );
+        registerPreGenEntry(taskBinding.taskId, historyToken, { retry: true });
+        registered = true;
+        // 与首次提交同一套运行中任务登记：即使下一轮 SSE 扫描前离开画布，
+        // 全局完成提醒仍能通过低频轮询收到本次重试的完成通知
+        const noticeKind = generationNoticeKindForNodeType(current.type);
+        if (noticeKind) {
+          observeActiveGenerationTask({
+            taskId: taskBinding.taskId,
+            kind: noticeKind,
+            projectId: getCanvasProjectId(),
+            prompt: generationPromptFromNodeData(current.data),
+          });
+        }
+        // flushAndWait 内部已收敛失败 / 超时（不 reject），不得在此取消预生成事务，
+        // 否则 SSE 终态会携带已失效 token 导致历史不同步
+        await flushAndWait();
+      } catch (error) {
+        // 尚未移交预生成注册表前失败：释放预留占位，避免 pending 条目永久阻塞撤销
+        if (!registered) cancelHistoryTransaction(historyToken, { force: true });
+        throw error;
+      }
     } catch (err: unknown) {
       message.error(err instanceof Error ? err.message : t("generation.failed"));
     } finally {

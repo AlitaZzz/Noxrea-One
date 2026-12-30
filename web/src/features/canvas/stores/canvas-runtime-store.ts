@@ -14,11 +14,24 @@ export interface NodeMeasuredSize {
   height: number;
 }
 
+/** 渐进渲染强制 full 的瞬时原因（派生原因由渲染控制器另行计算）。 */
+export type ForcedFullReason =
+  | "dragging"
+  | "resizing"
+  | "connecting"
+  | "connection-target"
+  | "marquee-hover"
+  | "video-hover"
+  | "recent-interaction";
+
 interface CanvasRuntimeState {
   selectedNodeIds: ReadonlySet<string>;
   selectedEdgeIds: ReadonlySet<string>;
   measuredByNodeId: ReadonlyMap<string, NodeMeasuredSize>;
   uploadsByNodeId: ReadonlyMap<string, UploadState>;
+  forcedFullReasons: ReadonlyMap<string, ReadonlySet<ForcedFullReason>>;
+  /** 整理动画进行中：渲染控制器将其视为手势期（只允许手势预览计划） */
+  tidyAnimating: boolean;
 
   /** 覆盖节点选区；无变化时不写状态。 */
   setSelectedNodeIds: (ids: Iterable<string>) => void;
@@ -30,6 +43,10 @@ interface CanvasRuntimeState {
 
   setMeasured: (nodeId: string, size: NodeMeasuredSize | null) => void;
   setUpload: (nodeId: string, upload: UploadState | null) => void;
+  /** 登记 / 释放某节点的强制 full 原因（同原因幂等）。 */
+  setForcedFullReason: (nodeId: string, reason: ForcedFullReason, active: boolean) => void;
+  /** 整理动画开始 / 结束（幂等）；变更通知驱动渲染控制器进入 / 退出手势计划。 */
+  setTidyAnimating: (active: boolean) => void;
   /** 文档节点 / 连线被移除后清理对应运行态（选区 / 实测 / 上传）。 */
   pruneEntities: (nodeIds: ReadonlySet<string>, edgeIds: ReadonlySet<string>) => void;
   /** 清空全部上传会话态（会话切换 / 中止时由上传管道调用）。 */
@@ -41,6 +58,7 @@ const EMPTY_NODE_SET: ReadonlySet<string> = new Set();
 const EMPTY_EDGE_SET: ReadonlySet<string> = new Set();
 const EMPTY_MEASURED: ReadonlyMap<string, NodeMeasuredSize> = new Map();
 const EMPTY_UPLOADS: ReadonlyMap<string, UploadState> = new Map();
+const EMPTY_FORCED: ReadonlyMap<string, ReadonlySet<ForcedFullReason>> = new Map();
 
 function setsEqual(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
   if (a === b) return true;
@@ -65,6 +83,8 @@ export const useCanvasRuntimeStore = create<CanvasRuntimeState>()((set, get) => 
   selectedEdgeIds: EMPTY_EDGE_SET,
   measuredByNodeId: EMPTY_MEASURED,
   uploadsByNodeId: EMPTY_UPLOADS,
+  forcedFullReasons: EMPTY_FORCED,
+  tidyAnimating: false,
 
   setSelectedNodeIds: (ids) => {
     const next = toSet(ids);
@@ -107,6 +127,30 @@ export const useCanvasRuntimeStore = create<CanvasRuntimeState>()((set, get) => 
     else next.set(nodeId, upload);
     set({ uploadsByNodeId: next.size === 0 ? EMPTY_UPLOADS : next });
   },
+  setForcedFullReason: (nodeId, reason, active) => {
+    const current = get().forcedFullReasons;
+    const reasons = current.get(nodeId);
+    if (active) {
+      if (reasons?.has(reason)) return;
+      const next = new Map(current);
+      const nextReasons = new Set(reasons ?? []);
+      nextReasons.add(reason);
+      next.set(nodeId, nextReasons);
+      set({ forcedFullReasons: next });
+      return;
+    }
+    if (!reasons?.has(reason)) return;
+    const nextReasons = new Set(reasons);
+    nextReasons.delete(reason);
+    const next = new Map(current);
+    if (nextReasons.size === 0) next.delete(nodeId);
+    else next.set(nodeId, nextReasons);
+    set({ forcedFullReasons: next.size === 0 ? EMPTY_FORCED : next });
+  },
+  setTidyAnimating: (active) => {
+    if (get().tidyAnimating === active) return;
+    set({ tidyAnimating: active });
+  },
   pruneEntities: (nodeIds, edgeIds) => {
     const state = get();
     let nextSelected: Set<string> | null = null;
@@ -133,7 +177,13 @@ export const useCanvasRuntimeStore = create<CanvasRuntimeState>()((set, get) => 
       nextUploads ??= new Map(state.uploadsByNodeId);
       nextUploads.delete(id);
     }
-    if (!nextSelected && !nextSelectedEdges && !nextMeasured && !nextUploads) return;
+    let nextForced: Map<string, ReadonlySet<ForcedFullReason>> | null = null;
+    for (const id of state.forcedFullReasons.keys()) {
+      if (nodeIds.has(id)) continue;
+      nextForced ??= new Map(state.forcedFullReasons);
+      nextForced.delete(id);
+    }
+    if (!nextSelected && !nextSelectedEdges && !nextMeasured && !nextUploads && !nextForced) return;
     set({
       ...(nextSelected
         ? { selectedNodeIds: nextSelected.size === 0 ? EMPTY_NODE_SET : nextSelected }
@@ -147,6 +197,9 @@ export const useCanvasRuntimeStore = create<CanvasRuntimeState>()((set, get) => 
       ...(nextUploads
         ? { uploadsByNodeId: nextUploads.size === 0 ? EMPTY_UPLOADS : nextUploads }
         : {}),
+      ...(nextForced
+        ? { forcedFullReasons: nextForced.size === 0 ? EMPTY_FORCED : nextForced }
+        : {}),
     });
   },
   clearUploads: () => {
@@ -159,6 +212,8 @@ export const useCanvasRuntimeStore = create<CanvasRuntimeState>()((set, get) => 
       selectedEdgeIds: EMPTY_EDGE_SET,
       measuredByNodeId: EMPTY_MEASURED,
       uploadsByNodeId: EMPTY_UPLOADS,
+      forcedFullReasons: EMPTY_FORCED,
+      tidyAnimating: false,
     }),
 }));
 

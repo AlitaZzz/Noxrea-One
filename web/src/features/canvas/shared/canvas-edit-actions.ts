@@ -50,7 +50,7 @@ import { resetHistoryCoalesce } from "@/features/canvas/stores/history-recorder"
 import { useHistoryStore } from "@/features/canvas/stores/history-store";
 import { useSelectionStore } from "@/features/canvas/stores/selection-store";
 import type { AnyEdge, AnyNode, MediaGenFields } from "@/features/canvas/types";
-import { createNodesFromFiles } from "@/features/canvas/upload";
+import { createNodesFromFiles, restoreUploadRuntimeAfterHistory } from "@/features/canvas/upload";
 import { isGenerating, LAYOUT_GAP } from "@/lib/constants";
 import { loadMediaImage } from "@/lib/load-media-image";
 
@@ -294,7 +294,7 @@ export function arrangeSelection(mode: CanvasLayoutMode): boolean {
       const position = positions.get(node.id);
       return position ? { ...node, position } : node;
     }),
-    { forceHistory: true },
+    { history: { kind: "step" } },
   );
   markDirtyImmediate();
   return true;
@@ -417,9 +417,9 @@ function pasteNodes(
   // 建节点 + 还原连线是同一原子操作：批量守卫合并为一条撤销，离散操作必定入栈
   // （先落节点再还原连线：节点表必须包含刚创建的副本（边的集内端点已重映射
   // 为副本 id，在旧快照里查不到会被误丢））
-  withHistoryBatch(() => {
+  withHistoryBatch((history) => {
     const store = useCanvasStore.getState();
-    store.addNodes(newNodes);
+    store.addNodes(newNodes, { history });
 
     // 连线还原：集内端点重映射到副本；普通粘贴只还原两端都在剪贴板内的边
     // （不继承与原节点的外部关系）；副本模式（includeExternalEdges）额外还原
@@ -453,7 +453,7 @@ function pasteNodes(
       })
       .map(({ source, target }) => createEdge(source, target));
 
-    if (newEdges.length > 0) store.setEdges([...useCanvasStore.getState().edges, ...newEdges]);
+    if (newEdges.length > 0) store.setEdges([...useCanvasStore.getState().edges, ...newEdges], { history });
   });
   // 粘贴后选中新节点，与键盘 Ctrl+V 行为保持一致
   setNodeSelection(newNodes.map((n) => n.id));
@@ -470,7 +470,7 @@ function createTextNodeWithContent(text: string, at: { x: number; y: number }): 
   const html = textToTiptapHtml(text);
   (node.data as { content: string; plainText: string }).content = html;
   (node.data as { content: string; plainText: string }).plainText = text;
-  useCanvasStore.getState().addNodes([node], { forceHistory: true });
+  useCanvasStore.getState().addNodes([node], { history: { kind: "step" } });
   setNodeSelection([node.id]);
   markDirtyImmediate();
   return node;
@@ -546,9 +546,9 @@ export function deleteSelection(): void {
   const store = useCanvasStore.getState();
   // 删节点 + 删边是同一原子操作：批量守卫合并为一条撤销（离散操作必定入栈，
   // 不再依赖全局节流窗口碰运气的合并语义）
-  withHistoryBatch(() => {
-    if (nodeIds.length > 0) store.removeNodes(nodeIds, { forceHistory: true });
-    if (edgeIds.length > 0) store.removeEdges(edgeIds, { forceHistory: true });
+  withHistoryBatch((history) => {
+    if (nodeIds.length > 0) store.removeNodes(nodeIds, { history });
+    if (edgeIds.length > 0) store.removeEdges(edgeIds, { history });
   });
 }
 
@@ -567,13 +567,17 @@ export function hasGeneratingNode(): boolean {
  * （面板拥有键盘与编辑现场）时不可用。键盘快捷键、右键菜单、Agent「撤销此轮」
  * 等全部入口共用此判定，禁止单独复制条件。
  */
-export function canUndoNow(): boolean {
-  return !hasGeneratingNode() && !isMediaEditorOpen();
+function isHistoryGestureBlocked(): boolean {
+  const mode = useCanvasStore.getState().interaction.mode;
+  return mode === "dragging-nodes" || mode === "box-selecting" || mode === "connecting";
 }
 
-/** 应用一条历史补丁并执行统一恢复副作用（守卫、动画取消、悬空宿主清理、清选中）。 */
+export function canUndoNow(): boolean {
+  return !hasGeneratingNode() && !isMediaEditorOpen() && !isHistoryGestureBlocked();
+}
+
+/** 应用一条历史补丁并执行统一恢复副作用（悬空宿主清理、清选中、上传运行态恢复）。 */
 function restoreHistoryEntry(entry: HistoryEntry, direction: "undo" | "redo"): void {
-  cancelTidyAnimation();
   runSuppressed(() => {
     const s = useCanvasStore.getState();
     const next = applyHistoryPatch({ nodes: s.nodes, edges: s.edges }, entry.patch, direction);
@@ -598,9 +602,11 @@ function restoreHistoryEntry(entry: HistoryEntry, direction: "undo" | "redo"): v
       if (runtime.uploadsByNodeId.has(change.id)) runtime.setUpload(change.id, null);
       if (runtime.measuredByNodeId.has(change.id)) runtime.setMeasured(change.id, null);
     }
-    // 恢复出的节点 / 边清空选中态；skipHistory 避免恢复写回再次进入历史
-    s.setNodes([...next.nodes], { skipHistory: true });
-    s.setEdges([...next.edges], { skipHistory: true });
+    // 恢复出的节点 / 边清空选中态；restore 只落文档，不进入历史也不改写历史快照
+    s.setNodes([...next.nodes], { history: { kind: "restore" } });
+    s.setEdges([...next.edges], { history: { kind: "restore" } });
+    // 撤销 / 重做 / 撤销删除恢复了失败上传占位节点时，重新挂载失败遮罩与重试入口
+    restoreUploadRuntimeAfterHistory();
     clearSelectionState();
   });
   markDirtyUndo();
@@ -609,6 +615,9 @@ function restoreHistoryEntry(entry: HistoryEntry, direction: "undo" | "redo"): v
 /** 撤销：应用最近一条历史补丁的 before 状态。@returns 是否实际执行了撤销 */
 export function undoAction(): boolean {
   if (!canUndoNow()) return false;
+  // 先取消整理动画并定稿 / 移除其预留占位，再从已收敛的历史栈弹出条目，
+  // 避免动画取消写入的快照变换与已弹出的旧条目补丁不一致
+  cancelTidyAnimation();
   resetHistoryCoalesce();
   const entry = useHistoryStore.getState().undo();
   if (!entry) return false;
@@ -619,6 +628,7 @@ export function undoAction(): boolean {
 /** 重做：应用刚撤销条目的 after 状态。@returns 是否实际执行了重做 */
 export function redoAction(): boolean {
   if (!canUndoNow()) return false;
+  cancelTidyAnimation();
   resetHistoryCoalesce();
   const entry = useHistoryStore.getState().redo();
   if (!entry) return false;

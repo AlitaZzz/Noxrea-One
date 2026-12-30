@@ -89,7 +89,7 @@ describe("TextRefChip", () => {
     fireEvent.click(remove);
     fireEvent.doubleClick(remove);
     // 断开参考是离散操作：必定压栈（forceHistory）
-    expect(removeEdges).toHaveBeenCalledExactlyOnceWith(["reference"], { forceHistory: true });
+    expect(removeEdges).toHaveBeenCalledExactlyOnceWith(["reference"], { history: { kind: "step" } });
     expect(reveal).not.toHaveBeenCalled();
   });
 

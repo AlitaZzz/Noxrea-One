@@ -932,8 +932,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     useCanvasStore
       .getState()
       .updateNodeData(nodeId, { ...writtenData }, undefined, {
-        forceHistory: true,
-        historyScope: TIMELINE_SYNC_HISTORY_SCOPE,
+        history: { kind: "scope", scope: TIMELINE_SYNC_HISTORY_SCOPE, force: true },
         // 每次合法提交（含检查器 / 就地文本失焦、步进、内部撤销重做）都是停止编辑的写回点：
         // 与文本节点、标题一致，由写入口直接发出 100ms 立即保存意图，不经过默认 2s 防抖
         saveIntent: "immediate",

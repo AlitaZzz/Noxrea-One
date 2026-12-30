@@ -18,6 +18,12 @@ import {
 import { saveManager } from "@/features/canvas/persistence/save-manager";
 import { getNodeUpload, useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
+import {
+  beginHistoryTransaction,
+  commitHistoryTransaction,
+  resetHistoryRecorderForTests,
+} from "@/features/canvas/stores/history-recorder";
+import { useHistoryStore } from "@/features/canvas/stores/history-store";
 import { timelineLabelFrom } from "@/features/canvas/timeline/model";
 import type { AnyNode } from "@/features/canvas/types";
 import { NODE_TYPE } from "@/lib/constants";
@@ -242,6 +248,40 @@ describe("update_node 图片 ratio auto 参数", () => {
       expect(style).toMatchObject({ width: 320, height: 240 });
       expect(JSON.stringify(style)).not.toContain("transition");
       expect(result.content).not.toContain("不支持");
+    } finally {
+      useModelCatalogStore.setState({ models: previous });
+    }
+  });
+
+  it("数值比例切换只写几何：transition 动画不进入文档数据与历史补丁", () => {
+    const previous = useModelCatalogStore.getState().models;
+    useModelCatalogStore.setState({ models: catalog });
+    try {
+      const node = createImageNode(at);
+      (node.data as { genSettings?: Record<string, unknown> }).genSettings = {
+        kind: "image",
+        prompt: "",
+        modelKey: "opt-auto",
+        refOrder: [],
+      };
+      node.style = { width: 320, height: 240 };
+      useCanvasStore.setState({ nodes: [node], edges: [] });
+      resetHistoryRecorderForTests({ nodes: useCanvasStore.getState().nodes, edges: [] });
+
+      const token = beginHistoryTransaction();
+      const result = executeCanvasToolCall(
+        { id: "ratio-1", name: "update_node", args: { nodeId: node.id, params: { ratio: "16:9" } } },
+        { kind: "transaction", token },
+      );
+      expect(result.failed).toBeFalsy();
+      const next = useCanvasStore.getState().nodes[0]!;
+      const style = next.style as { width?: number; height?: number } | undefined;
+      expect(style?.width).not.toBe(320);
+      expect(JSON.stringify(style)).not.toContain("transition");
+
+      expect(commitHistoryTransaction(token)).toBe(true);
+      const entry = useHistoryStore.getState().undoStack.at(-1);
+      expect(JSON.stringify(entry?.patch)).not.toContain("transition");
     } finally {
       useModelCatalogStore.setState({ models: previous });
     }

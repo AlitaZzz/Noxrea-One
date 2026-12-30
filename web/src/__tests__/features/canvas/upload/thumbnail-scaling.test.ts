@@ -51,7 +51,7 @@ vi.mock("@/features/canvas/stores/canvas-store", () => ({
   takeCanvasSnapshot: vi.fn(),
   markDirty: vi.fn(),
   markDirtyImmediate: vi.fn(),
-  withHistoryBatch: vi.fn((fn: () => unknown) => fn()),
+  withHistoryBatch: vi.fn((fn: (origin: unknown) => unknown) => fn({ kind: "batch", token: {} })),
 }));
 
 vi.mock("@/lib/api", () => ({

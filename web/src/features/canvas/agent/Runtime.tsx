@@ -12,6 +12,7 @@ import { useEffect } from "react";
 import { applyTidyLayout } from "@/features/canvas/hooks/use-tidy-animation";
 import { buildNodeIndex, nodeAbsolutePosition } from "@/features/canvas/shared/group-bounds";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
+import type { HistoryOrigin } from "@/features/canvas/stores/history-recorder";
 import type { AnyNode } from "@/features/canvas/types";
 
 export interface CanvasAgentRuntime {
@@ -20,11 +21,10 @@ export interface CanvasAgentRuntime {
   /** 聚焦多个节点（自适应缩放） */
   focusNodes: (nodeIds: string[]) => void;
   /**
-   * 整理画布布局（含动画与视口自适应）。
-   * 返回是否实际移动了节点；skipHistory 时不自压快照，
-   * 由调用方（如 agent 回合）把整理并入整批变更的一次撤销。
+   * 整理画布布局（独立入口带动画；传入外层 history 时同步落位并入调用方事务）。
+   * 返回是否实际移动了节点。
    */
-  tidyCanvas: (opts?: { skipHistory?: boolean }) => boolean;
+  tidyCanvas: (opts?: { history?: HistoryOrigin; suppressTracking?: boolean }) => boolean;
   /** 世界坐标跳转视口 */
   setCenter: (x: number, y: number, zoom?: number) => void;
 }
@@ -57,8 +57,8 @@ export default function CanvasAgentRuntimeBridge() {
         // 编排单源在 applyTidyLayout（与工具栏入口共用）；
         // agent 触发的整理：跳过自压栈（并入整批变更的一次撤销）且动画帧不进用户操作历史
         applyTidyLayout(rf, {
-          skipHistory: !!opts?.skipHistory,
-          suppressTracking: !!opts?.skipHistory,
+          history: opts?.history,
+          suppressTracking: opts?.suppressTracking,
         }),
       setCenter: (x, y, zoom) => {
         rf.setCenter(x, y, { zoom: zoom ?? rf.getZoom(), duration: 300 });

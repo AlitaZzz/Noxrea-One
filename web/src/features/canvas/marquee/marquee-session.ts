@@ -18,6 +18,7 @@ import type { RefObject } from "react";
 import { isEditableTarget } from "@/features/canvas/shared/dom";
 import { edgeTouchesSelection } from "@/features/canvas/shared/edge-selection";
 import type { Point, Rect } from "@/features/canvas/shared/geometry";
+import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
 import type { InteractionAction } from "@/features/canvas/stores/canvas-store";
 import type { AnyNode } from "@/features/canvas/types";
 
@@ -146,6 +147,8 @@ export class MarqueeSession {
       this.attached = false;
     }
     this.abort();
+    // 卸载可能发生在框选手势进行中：复位共享交互状态，避免 undo/redo 守卫永久锁死
+    this.deps.dispatchInteraction("click");
     this.disarmClickSuppression();
     this.pane = null;
   }
@@ -606,11 +609,18 @@ export class MarqueeSession {
 
   /** 只对差量写属性：大多数帧命中集合变化很小。 */
   private showPreview(next: ReadonlySet<string>): void {
+    const runtime = useCanvasRuntimeStore.getState();
     for (const id of this.previewedIds) {
-      if (!next.has(id)) this.wrappers.get(id)?.removeAttribute("data-marquee-hit");
+      if (!next.has(id)) {
+        this.wrappers.get(id)?.removeAttribute("data-marquee-hit");
+        runtime.setForcedFullReason(id, "marquee-hover", false);
+      }
     }
     for (const id of next) {
-      if (!this.previewedIds.has(id)) this.wrappers.get(id)?.setAttribute("data-marquee-hit", "");
+      if (!this.previewedIds.has(id)) {
+        this.wrappers.get(id)?.setAttribute("data-marquee-hit", "");
+        runtime.setForcedFullReason(id, "marquee-hover", true);
+      }
     }
     this.previewedIds = next;
   }
@@ -651,8 +661,10 @@ export class MarqueeSession {
     this.cancelFrame();
     this.disconnectPaneResize();
     this.paneBounds = null;
+    const runtime = useCanvasRuntimeStore.getState();
     for (const id of this.previewedIds) {
       this.wrappers.get(id)?.removeAttribute("data-marquee-hit");
+      runtime.setForcedFullReason(id, "marquee-hover", false);
     }
     this.previewedIds = EMPTY_SELECTION;
     this.wrappers = new Map();

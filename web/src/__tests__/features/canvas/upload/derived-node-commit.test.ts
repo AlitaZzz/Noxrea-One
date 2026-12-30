@@ -29,8 +29,13 @@ describe("commitDerivedNodes", () => {
 
     commitDerivedNodes("source", nodes, store);
 
-    expect(addNodes).toHaveBeenCalledWith(nodes);
+    expect(addNodes).toHaveBeenCalledWith(nodes, {
+      history: expect.objectContaining({ kind: "batch" }),
+    });
     expect(addEdges).toHaveBeenCalledTimes(1);
+    expect(addEdges.mock.calls[0]![1]).toEqual({
+      history: expect.objectContaining({ kind: "batch" }),
+    });
     const edges = addEdges.mock.calls[0]![0] as AnyEdge[];
     expect(edges).toEqual([
       expect.objectContaining({ source: "source", target: "a" }),

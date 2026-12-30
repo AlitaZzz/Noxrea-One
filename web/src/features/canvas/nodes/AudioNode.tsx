@@ -97,7 +97,7 @@ function AudioNode({ id, data }: NodeProps<AudioNodeType>) {
       id,
       { duration: value } as Partial<AudioNodeData>,
       undefined,
-      { skipHistory: true }
+      { history: { kind: "skip" } }
     );
   }, [id, duration]);
 

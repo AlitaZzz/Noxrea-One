@@ -37,5 +37,5 @@ export function findReferenceNode(
 export function disconnectReferenceEdge(targetNodeId: string, sourceNodeId: string): void {
   const store = useCanvasStore.getState();
   const edge = store.edges.find((e) => e.target === targetNodeId && e.source === sourceNodeId);
-  if (edge) store.removeEdges([edge.id], { forceHistory: true });
+  if (edge) store.removeEdges([edge.id], { history: { kind: "step" } });
 }

@@ -29,7 +29,12 @@ import {
   observeActiveGenerationTask,
 } from "@/features/canvas/notifications/generation-completion-tracker";
 import { flushAndWait, getCanvasProjectId, useCanvasStore } from "@/features/canvas/stores/canvas-store";
-import { beginHistoryTransaction, cancelHistoryTransaction, commitHistoryTransaction, withHistoryToken } from "@/features/canvas/stores/history-recorder";
+import {
+  beginHistoryTransaction,
+  cancelHistoryTransaction,
+  commitHistoryTransaction,
+  type HistoryOrigin,
+} from "@/features/canvas/stores/history-recorder";
 import { ApiError } from "@/lib/api/client";
 import { parseErrorBody, resolveApiError } from "@/lib/api/error-message";
 import i18n from "@/lib/i18n/config";
@@ -47,36 +52,53 @@ export type GenerationSubmitOutcome =
  * - 失败 / 取消终态：回滚绑定写入后取消事务（自动移除无净变化占位条目）；
  * - 项目采纳清历史时整体清空。
  */
-const preGenTokens = new Map<string, object>();
+interface PreGenEntry {
+  token: object;
+  /** 重试下载事务：基线已是可重试失败态，再次可重试失败不应压入无意义撤销步 */
+  retry: boolean;
+}
+const preGenTokens = new Map<string, PreGenEntry>();
 
-export function registerPreGenEntry(taskId: string, token: object): void {
-  preGenTokens.set(taskId, token);
+export function registerPreGenEntry(
+  taskId: string,
+  token: object,
+  options: { retry?: boolean } = {},
+): void {
+  preGenTokens.set(taskId, { token, retry: options.retry === true });
 }
 
-export function getPreGenHistoryToken(taskId: string): object | undefined {
-  return preGenTokens.get(taskId);
-}
-
-/** 在预生成事务作用域内执行同步写入（结果回填归入该条目补丁）。 */
-export function withPreGenHistoryToken<T>(taskId: string, fn: () => T): T {
-  const token = preGenTokens.get(taskId);
-  return token ? withHistoryToken(token, fn) : fn();
+/** 预生成事务的显式历史来源（未登记任务按 skip）。 */
+export function preGenHistoryOrigin(taskId: string): HistoryOrigin {
+  const entry = preGenTokens.get(taskId);
+  return entry ? { kind: "transaction", token: entry.token } : { kind: "skip" };
 }
 
 /** 任务到达失败 / 取消终态：取消对应预生成事务（占位条目无净变化自动移除） */
 export function popPreGenSnapshot(taskId: string): void {
-  const token = preGenTokens.get(taskId);
-  if (!token) return;
+  const entry = preGenTokens.get(taskId);
+  if (!entry) return;
   preGenTokens.delete(taskId);
-  cancelHistoryTransaction(token, { force: true });
+  cancelHistoryTransaction(entry.token, { force: true });
 }
 
 /** 任务到达成功终态：定稿并保留该撤销步，仅丢弃注册表条目 */
 export function discardPreGenSnapshot(taskId: string): void {
-  const token = preGenTokens.get(taskId);
-  if (!token) return;
+  const entry = preGenTokens.get(taskId);
+  if (!entry) return;
   preGenTokens.delete(taskId);
-  commitHistoryTransaction(token);
+  commitHistoryTransaction(entry.token);
+}
+
+/**
+ * 可重试下载失败终态：首次生成保留失败步；重试下载再次可重试失败时取消重试事务，
+ * 不把「同一失败态换了 startedAt / 错误文案」压成额外撤销步。
+ */
+export function finishRetryableFailurePreGenSnapshot(taskId: string): void {
+  const entry = preGenTokens.get(taskId);
+  if (!entry) return;
+  preGenTokens.delete(taskId);
+  if (entry.retry) cancelHistoryTransaction(entry.token, { force: true });
+  else commitHistoryTransaction(entry.token);
 }
 
 /** 项目采纳（撤销历史归零）时清空注册表，避免跨项目残留 */
@@ -180,10 +202,13 @@ export function useGenerationSubmit(options: { requiresTimelineSync?: boolean } 
 
         // 拿到 taskId 才开启预生成事务并写绑定：事务占位先于写入，绑定 / 结果回填
         // 归入同一实体补丁条目；失败 / 取消回滚后取消事务，成功定稿保留撤销步。
-        const historyToken = beginHistoryTransaction({ reserve: true, absorbSkip: true });
-        withHistoryToken(historyToken, () => {
-          useCanvasStore.getState().updateNodeData(nodeId, { taskBinding: { taskId, status: "pending", startedAt: Date.now() } }, undefined, { skipHistory: true, saveIntent: "immediate" });
-        });
+        const historyToken = beginHistoryTransaction({ reserve: true });
+        useCanvasStore.getState().updateNodeData(
+          nodeId,
+          { taskBinding: { taskId, status: "pending", startedAt: Date.now() } },
+          undefined,
+          { history: { kind: "transaction", token: historyToken }, saveIntent: "immediate" },
+        );
         registerPreGenEntry(taskId, historyToken);
         // 提交成功即登记到本标签页的运行中任务：即便下一轮扫描前离开画布，
         // 全局完成提醒仍能通过低频轮询收到这个任务的完成通知

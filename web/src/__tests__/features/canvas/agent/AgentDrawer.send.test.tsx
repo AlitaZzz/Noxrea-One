@@ -105,8 +105,8 @@ vi.mock("@/features/canvas/stores/canvas-store", () => ({
   ) => selector({ agentModel: mocks.agentModel, setAgentModel: mocks.setAgentModel }),
 }));
 vi.mock("@/features/canvas/stores/history-store", () => ({
-  useHistoryStore: (selector: (state: { version: number }) => unknown) =>
-    selector({ version: 0 }),
+  useHistoryStore: (selector: (state: { version: number; undoStack: unknown[] }) => unknown) =>
+    selector({ version: 0, undoStack: [] }),
 }));
 vi.mock("@/lib/model-catalog-store", () => ({
   useModelCatalogStore: Object.assign(

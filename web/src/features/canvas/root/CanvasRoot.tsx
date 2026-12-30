@@ -63,7 +63,7 @@ export default function CanvasRoot({
           findFreePosition,
         ),
       );
-      addNodes(nodes, { forceHistory: true });
+      addNodes(nodes, { history: { kind: "step" } });
     },
     [addNodes],
   );

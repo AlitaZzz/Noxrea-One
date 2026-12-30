@@ -49,7 +49,7 @@ export function useEditableTitle(
     // 标题改名是离散操作：必定压栈并触发立即保存（失焦 / Enter 即存，不等 2s 防抖）
     useCanvasStore.getState().updateNodeVisual(nodeId, {
       data: { label: next },
-      forceHistory: true,
+      history: { kind: "step" },
       saveIntent: "immediate",
     });
   }, [nodeId, draft, currentTitle, normalizeTitle]);

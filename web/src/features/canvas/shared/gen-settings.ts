@@ -88,7 +88,7 @@ export function writeGenSettings(
   }
 
   store.updateNodeData(nodeId, { genSettings }, undefined, {
-    skipHistory: true,
+    history: { kind: "skip" },
     saveIntent: options?.saveIntent ?? "immediate",
   });
   // 生效模型变化 / 比例被纠偏时，空节点占位框跟随（有内容节点由 applyRatioToNode 内部跳过）
@@ -129,7 +129,8 @@ export function normalizeCanvasGenSettings(options: { placeholder: boolean }): v
 
   if (patches.size === 0) return;
 
-  // 批量替换为单次 store 提交；占位框尺寸直接落 style（不在后台归一化里播动画）
+  // 批量替换为单次 store 提交；占位框尺寸直接落 style（不在后台归一化里播动画）。
+  // 这是后台纠偏而非用户编辑：不得进入撤销历史。
   store.setNodes(store.nodes.map((node) => {
     const result = patches.get(node.id);
     if (!result) return node;
@@ -143,6 +144,6 @@ export function normalizeCanvasGenSettings(options: { placeholder: boolean }): v
       data: result.genSettings ? { ...node.data, genSettings: result.genSettings } : node.data,
       style,
     } as AnyNode;
-  }));
+  }), { history: { kind: "skip" } });
   markDirtyImmediate();
 }

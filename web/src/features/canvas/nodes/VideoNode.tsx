@@ -385,7 +385,7 @@ function VideoNode({ id, data }: NodeProps<VideoNodeType>) {
           patch.naturalHeight = v.videoHeight;
         }
         if (patch.duration !== undefined || patch.naturalWidth !== undefined) {
-          useCanvasStore.getState().updateNodeData(id, patch, undefined, { skipHistory: true });
+          useCanvasStore.getState().updateNodeData(id, patch, undefined, { history: { kind: "skip" } });
         }
       }
     }
@@ -409,7 +409,7 @@ function VideoNode({ id, data }: NodeProps<VideoNodeType>) {
       id,
       { hasAudio: undefined } as Partial<VideoNodeData>,
       undefined,
-      { skipHistory: true },
+      { history: { kind: "skip" } },
     );
   }, [id, src]);
 

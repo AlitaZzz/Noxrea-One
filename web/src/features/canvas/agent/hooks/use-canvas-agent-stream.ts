@@ -43,8 +43,7 @@ import type {
 import { drainUserActions } from "@/features/canvas/agent/user-action-tracker";
 import { applyConfirmSelections, collectConfirmTargetNodeIds, expandGroupDeletionIds } from "@/features/canvas/agent/utils/confirm-selection";
 import { markDirtyImmediate, useCanvasStore } from "@/features/canvas/stores/canvas-store";
-import { beginHistoryTransaction, cancelHistoryTransaction, commitHistoryTransaction, withHistoryToken } from "@/features/canvas/stores/history-recorder";
-import { useHistoryStore } from "@/features/canvas/stores/history-store";
+import { beginHistoryTransaction, cancelHistoryTransaction, commitHistoryTransaction, type HistoryOrigin } from "@/features/canvas/stores/history-recorder";
 import { resolveResponseError } from "@/lib/api/error-message";
 import i18n from "@/lib/i18n/config";
 import { readSseStream } from "@/lib/sse";
@@ -58,7 +57,8 @@ const CONFIRM_REQUIRED_TOOLS = new Set(["delete_nodes", "delete_edges", "arrange
 /** 回合撤销记录：回合推送历史条目成功后登记，供末尾 section 渲染「撤销此轮」按钮 */
 interface TurnUndoRecord {
   turnId: string;
-  version: number;
+  /** 回合历史条目 token：仅当它仍是 undo 栈顶时「撤销此轮」才有效 */
+  token: object;
 }
 
 /** 前端 read 空闲超时：超时 cancel reader 并 reject（公共解析器 readTimeoutMs） */
@@ -287,16 +287,13 @@ export function useCanvasAgentStream(model: string, optionId: string, projectId?
       // 取消活动占位条目，不留无效撤销步。
       const turn = {
         token: null as object | null,
-        /** 占位时的历史版本号：回合撤销按钮以「版本未变」判定记录仍有效 */
-        pushVersion: 0,
         mutated: false,
       };
       const ensureTurnSnapshot = () => {
         if (turn.token) return;
         // 首个工具前立即占位：后续用户中途编辑压在其上（栈序单调）；工具写入以
         // 本回合 token 为作用域归入同一条目
-        turn.token = beginHistoryTransaction({ reserve: true, absorbSkip: true });
-        turn.pushVersion = useHistoryStore.getState().version;
+        turn.token = beginHistoryTransaction({ reserve: true });
       };
       const finishTurnHistory = () => {
         if (!turn.token) return;
@@ -309,7 +306,7 @@ export function useCanvasAgentStream(model: string, optionId: string, projectId?
         // 供 Ctrl+Z 回退，但绝不再登记为「最近回合撤销」，否则旧回合迟到收尾会覆盖
         // 新回合的 lastTurnUndo，让新回合的撤销按钮指向旧条目。
         if (!isMyTurn()) return;
-        setLastTurnUndo({ turnId, version: turn.pushVersion });
+        setLastTurnUndo({ turnId, token: turn.token });
       };
 
       try {
@@ -384,9 +381,10 @@ export function useCanvasAgentStream(model: string, optionId: string, projectId?
           if (preSnapshot) ensureTurnSnapshot();
           const autoCalls = displayCalls.filter((c) => !CONFIRM_REQUIRED_TOOLS.has(c.name));
           const confirmCalls = displayCalls.filter((c) => CONFIRM_REQUIRED_TOOLS.has(c.name));
-          const results = autoCalls.map((call) =>
-            turn.token ? withHistoryToken(turn.token, () => executeCanvasToolCall(call)) : executeCanvasToolCall(call),
-          );
+          const turnHistory: HistoryOrigin = turn.token
+            ? { kind: "transaction", token: turn.token }
+            : { kind: "skip" };
+          const results = autoCalls.map((call) => executeCanvasToolCall(call, turnHistory));
           if (results.some((r) => r.mutated)) {
             // 规则 2.7：工具轮次只要有画布变更（mutated）即触发一次保存意图，覆盖只写 store
             // 不发意图的路径（如 connect_nodes 仅 setEdges）。执行后立即触发，不等后续确认
@@ -405,9 +403,7 @@ export function useCanvasAgentStream(model: string, optionId: string, projectId?
                 decision.selections,
                 useCanvasStore.getState().nodes,
               );
-              const confirmedResults = execCalls.map((call) =>
-                turn.token ? withHistoryToken(turn.token, () => executeCanvasToolCall(call)) : executeCanvasToolCall(call),
-              );
+              const confirmedResults = execCalls.map((call) => executeCanvasToolCall(call, turnHistory));
               // 被勾掉的子项在结果文本里说明，供模型了解只执行了勾选部分
               for (const r of confirmedResults) {
                 const n = skipped[r.toolCallId] ?? 0;

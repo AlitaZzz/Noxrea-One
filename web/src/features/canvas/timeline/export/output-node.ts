@@ -44,6 +44,6 @@ export function commitTimelineOutputNode(params: TimelineOutputParams): VideoNod
     size,
   });
 
-  withHistoryBatch(() => store.addNodes([node]));
+  withHistoryBatch((history) => store.addNodes([node], { history }));
   return node;
 }

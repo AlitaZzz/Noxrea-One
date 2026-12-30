@@ -7,7 +7,7 @@
  */
 "use client";
 
-import { useCallback, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 
 import { dragInputFromEvent } from "@/features/canvas/drag/drag-input";
 import type { DragPreviewSession } from "@/features/canvas/drag/drag-preview-session";
@@ -56,6 +56,7 @@ export function useCanvasPointer({
   const pressPointRef = useRef<{ x: number; y: number } | null>(null);
   const dragGroupIndexRef = useRef<GroupHitIndex | null>(null);
   const dragHistoryTokenRef = useRef<object | null>(null);
+  const draggingForcedIdsRef = useRef<string[]>([]);
 
   const handleCanvasPressCapture = useCallback(
     (event: React.MouseEvent<HTMLDivElement> | React.TouchEvent<HTMLDivElement>) => {
@@ -76,7 +77,12 @@ export function useCanvasPointer({
       const pointerDown = pressPointRef.current;
       const pointerAtStart = pointerClientPoint(event);
       cancelTidyAnimation();
-      dragHistoryTokenRef.current = beginHistoryTransaction({ absorbAll: true });
+      // 上一次拖拽若未经过 stop（重入 / 手势被外部打断）：先定稿其预留事务，
+      // 避免旧 token 被覆盖后永久停留在 pending 占位
+      const previousToken = dragHistoryTokenRef.current;
+      if (previousToken) commitHistoryTransaction(previousToken);
+      const dragToken = beginHistoryTransaction({ reserve: true });
+      dragHistoryTokenRef.current = dragToken;
       dragSession.begin(dragItems.map((node) => node.id), { snapEnabled, snapGridSize }, {
         preThresholdOffset:
           pointerDown && pointerAtStart
@@ -84,6 +90,12 @@ export function useCanvasPointer({
             : undefined,
         ...dragInputFromEvent(event),
       });
+      dragSession.setHistoryOrigin({ kind: "transaction", token: dragToken });
+      const runtime = useCanvasRuntimeStore.getState();
+      for (const id of draggingForcedIdsRef.current) runtime.setForcedFullReason(id, "dragging", false);
+      const forcedIds = dragItems.map((node) => node.id);
+      draggingForcedIdsRef.current = forcedIds;
+      for (const id of forcedIds) runtime.setForcedFullReason(id, "dragging", true);
       dragGroupIndexRef.current = buildGroupHitIndex(useCanvasStore.getState().nodes);
       onNodeDragStart();
       // 拖入高亮随每次拖拽重新开始计算（上一轮残留即刻清空）
@@ -109,6 +121,10 @@ export function useCanvasPointer({
       onNodeDragStop();
       // 终态帧已在 handleNodesChange 提交；未到达时以最后预览几何兜底提交
       dragSession.stop();
+      dragSession.setHistoryOrigin(null);
+      const runtime = useCanvasRuntimeStore.getState();
+      for (const id of draggingForcedIdsRef.current) runtime.setForcedFullReason(id, "dragging", false);
+      draggingForcedIdsRef.current = [];
       useCanvasStore.getState().setDragOverGroup(null);
 
       const historyToken = dragHistoryTokenRef.current;
@@ -145,7 +161,7 @@ export function useCanvasPointer({
         return;
       }
 
-      // 归属变化与位置提交同属拖拽开始开启的 absorbAll 历史事务，在松手时统一
+      // 归属变化与位置提交同属拖拽开始开启的预留历史事务，在松手时统一
       // 定稿为一条补丁，不在此处另起历史条目。
       // 归属变化伴随坐标换算：加入新组 → 绝对位置换算为组内相对；脱离 → 换算回绝对
       const nodeById = buildNodeIndex(allNodes);
@@ -170,7 +186,9 @@ export function useCanvasPointer({
       if (nextParentId) touchedGroupIds.add(nextParentId);
       const finalNodes = refitGroupRects(pruneEmptyGroups(withMembership), touchedGroupIds);
 
-      useCanvasStore.getState().setNodes(finalNodes);
+      useCanvasStore.getState().setNodes(finalNodes, {
+        history: historyToken ? { kind: "transaction", token: historyToken } : { kind: "coalesce" },
+      });
       commitDragHistory();
       markDirtyImmediate();
     },
@@ -240,6 +258,25 @@ export function useCanvasPointer({
     prewarmPromptForNode(node);
   }, []);
 
+
+  useEffect(() => () => {
+    // 卸载时丢弃未提交的拖拽预览与会话，避免共享 dragSession 残留活动状态
+    dragSession.setHistoryOrigin(null);
+    dragSession.cancel();
+    dragGroupIndexRef.current = null;
+    useCanvasStore.getState().setDragOverGroup(null);
+    const token = dragHistoryTokenRef.current;
+    dragHistoryTokenRef.current = null;
+    if (token) {
+      commitHistoryTransaction(token);
+      // 拖拽会话未正常 stop 即卸载（路由离开等）：复位共享交互状态到 idle，
+      // 避免 dragging-nodes / 旧手势模式残留导致撤销 / 重做守卫锁死或工具条错位
+      useCanvasStore.getState().dispatchInteraction({ type: "click" });
+    }
+    const runtime = useCanvasRuntimeStore.getState();
+    for (const id of draggingForcedIdsRef.current) runtime.setForcedFullReason(id, "dragging", false);
+    draggingForcedIdsRef.current = [];
+  }, [dragSession]);
 
   return {
     handleCanvasPressCapture,

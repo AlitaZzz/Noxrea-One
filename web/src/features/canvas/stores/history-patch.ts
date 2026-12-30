@@ -69,7 +69,7 @@ function smallPlainEqual(a: unknown, b: unknown): boolean {
  * 文档实体是否等价：data 做一层浅比较；position / style 等小对象做结构比较；
  * 其他顶层字段按引用 / 值比较。
  */
-export function historyEntityEqual<T extends object>(a: T, b: T): boolean {
+function historyEntityEqual<T extends object>(a: T, b: T): boolean {
   if (a === b) return true;
   const aRecord = a as Record<string, unknown>;
   const bRecord = b as Record<string, unknown>;
@@ -97,6 +97,107 @@ function idOf(item: unknown): string | null {
   if (typeof item !== "object" || item === null) return null;
   const id = (item as { id?: unknown }).id;
   return typeof id === "string" && id.length > 0 ? id : null;
+}
+
+/** 单个实体的 before/after 差异；浅层等价（见 1.3）视为未变化。 */
+export function diffHistoryEntity<T extends { id: string }>(
+  id: string,
+  before?: T,
+  after?: T,
+): EntityChange<T> | undefined {
+  if (before && after) {
+    if (historyEntityEqual(before, after)) return undefined;
+    return { id, before, after };
+  }
+  if (before) return { id, before };
+  if (after) return { id, after };
+  return undefined;
+}
+
+/**
+ * 把一次写入的 before→after 差异按路径应用到 target（事务 owned 快照）。
+ * 只复制发生变化的对象层级；未变化字段保留 target 原值，避免把并发编辑吸收进
+ * 事务条目。数组 / 标量按整体叶子处理，undefined 视为删除键。
+ */
+export function applyJsonTransition(target: unknown, before: unknown, after: unknown): unknown {
+  if (smallPlainEqual(before, after)) return target;
+  if (isPlainRecord(before) && isPlainRecord(after)) {
+    if (!isPlainRecord(target)) {
+      // 目标快照缺少该嵌套对象：若本次转换有新增 / 修改，写入完整 after（避免只拼出
+      // 变更字段的半截对象）；若只有删除则保持缺失，不凭空造空对象。
+      let hasWrite = false;
+      for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+        if (!Object.prototype.hasOwnProperty.call(after, key)) continue;
+        if (
+          !Object.prototype.hasOwnProperty.call(before, key) ||
+          !smallPlainEqual(before[key], after[key])
+        ) {
+          hasWrite = true;
+          break;
+        }
+      }
+      return hasWrite ? after : target;
+    }
+    const targetRecord = target;
+    let result: Record<string, unknown> | null = null;
+    const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+    for (const key of keys) {
+      const inBefore = Object.prototype.hasOwnProperty.call(before, key);
+      const inAfter = Object.prototype.hasOwnProperty.call(after, key);
+      if (inBefore && inAfter) {
+        const beforeValue = before[key];
+        const afterValue = after[key];
+        if (smallPlainEqual(beforeValue, afterValue)) continue;
+        let nextValue: unknown;
+        if (isPlainRecord(beforeValue) && isPlainRecord(afterValue)) {
+          nextValue = applyJsonTransition(targetRecord[key], beforeValue, afterValue);
+        } else {
+          nextValue = afterValue;
+        }
+        if (afterValue === undefined) {
+          if (Object.prototype.hasOwnProperty.call(targetRecord, key)) {
+            result ??= { ...targetRecord };
+            delete result[key];
+          }
+          continue;
+        }
+        // 嵌套转换可能判定“无需写入”返回 undefined：目标本来缺失时不得凭空写出 own key
+        if (nextValue === undefined && !Object.prototype.hasOwnProperty.call(targetRecord, key)) {
+          continue;
+        }
+        if (
+          Object.prototype.hasOwnProperty.call(targetRecord, key) &&
+          Object.is(targetRecord[key], nextValue)
+        ) {
+          continue;
+        }
+        result ??= { ...targetRecord };
+        result[key] = nextValue;
+      } else if (inAfter) {
+        const afterValue = after[key];
+        if (afterValue === undefined) {
+          if (Object.prototype.hasOwnProperty.call(targetRecord, key)) {
+            result ??= { ...targetRecord };
+            delete result[key];
+          }
+          continue;
+        }
+        if (
+          Object.prototype.hasOwnProperty.call(targetRecord, key) &&
+          Object.is(targetRecord[key], afterValue)
+        ) {
+          continue;
+        }
+        result ??= { ...targetRecord };
+        result[key] = afterValue;
+      } else if (Object.prototype.hasOwnProperty.call(targetRecord, key)) {
+        result ??= { ...targetRecord };
+        delete result[key];
+      }
+    }
+    return result ?? targetRecord;
+  }
+  return after === undefined ? undefined : after;
 }
 
 function buildEntityPatch<T extends object>(

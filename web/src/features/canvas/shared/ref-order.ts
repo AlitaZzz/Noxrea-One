@@ -99,7 +99,7 @@ export function writeOrderPref(
   const node = store.nodes.find((n) => n.id === nodeId);
   const cur = (genSettingsOf(node) ?? {}) as Record<string, unknown>;
   store.updateNodeData(nodeId, { genSettings: { ...cur, ...patch } }, undefined, {
-    skipHistory: true,
+    history: { kind: "skip" },
     saveIntent: "immediate",
   });
 }
@@ -172,7 +172,7 @@ export function bumpRefOrderToTail(newEdges: ReadonlyArray<{ source: string; tar
     }
     if (Object.keys(patch).length === 0) continue;
     store.updateNodeData(targetId, { genSettings: { ...cur, ...patch } }, undefined, {
-      skipHistory: true,
+      history: { kind: "skip" },
       saveIntent: "immediate",
     });
   }

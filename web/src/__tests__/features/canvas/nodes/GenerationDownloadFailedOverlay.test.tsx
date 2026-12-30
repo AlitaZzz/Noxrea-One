@@ -6,19 +6,30 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   retryGenerationDownload: vi.fn(),
+  cancelGenerationTask: vi.fn(),
   messageError: vi.fn(),
+  observeActiveGenerationTask: vi.fn(),
 }));
 
 vi.mock("@/features/canvas/api/generation-api", () => ({
   generationApi: {
     retryGenerationDownload: mocks.retryGenerationDownload,
+    cancelGenerationTask: mocks.cancelGenerationTask,
   },
 }));
 vi.mock("@/components/ui/use-app-feedback", () => ({
   useAppFeedback: () => ({ message: { error: mocks.messageError } }),
 }));
+vi.mock("@/features/canvas/notifications/generation-completion-tracker", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/canvas/notifications/generation-completion-tracker")>()),
+  observeActiveGenerationTask: mocks.observeActiveGenerationTask,
+}));
 vi.mock("@/features/canvas/persistence/save-manager", () => ({
-  saveManager: { markDirty: vi.fn(), markDirtyImmediate: vi.fn() },
+  saveManager: {
+    markDirty: vi.fn(),
+    markDirtyImmediate: vi.fn(),
+    flushAndWait: vi.fn().mockResolvedValue(undefined),
+  },
 }));
 
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -89,6 +100,10 @@ describe("GenerationDownloadFailedOverlay", () => {
       expect(data.taskBinding?.retryable).toBeUndefined();
     });
     expect(mocks.messageError).not.toHaveBeenCalled();
+    expect(mocks.observeActiveGenerationTask).toHaveBeenCalledWith(expect.objectContaining({
+      taskId: "task-1",
+      kind: "video",
+    }));
   });
 
   it("重试接口失败 → 提示错误并保持 failed 绑定可再次点击", async () => {
@@ -121,7 +136,7 @@ describe("GenerationDownloadFailedOverlay", () => {
         "n1",
         { taskBinding: { taskId: "task-new", status: "pending", startedAt: 2000 } },
         undefined,
-        { skipHistory: true },
+        { history: { kind: "skip" } },
       );
     });
 
@@ -130,6 +145,7 @@ describe("GenerationDownloadFailedOverlay", () => {
     });
     const data = useCanvasStore.getState().nodes[0].data as { taskBinding?: TaskBinding };
     expect(data.taskBinding).toMatchObject({ taskId: "task-new", status: "pending" });
+    expect(mocks.cancelGenerationTask).toHaveBeenCalledWith("task-1");
   });
 
   it("下载链接失效错误码展示本地化文案", () => {

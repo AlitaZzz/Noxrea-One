@@ -1,4 +1,5 @@
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
+import type { HistoryOrigin } from "@/features/canvas/stores/history-recorder";
 
 import { mediaNodeHasContent } from "./gen-settings-node";
 import { ratioToNodeSize } from "./ratio-size-pure";
@@ -17,8 +18,9 @@ import { ratioToNodeSize } from "./ratio-size-pure";
  *   注意：占位框仅用于生成前的临时显示，生成完成后节点尺寸由真实分辨率
  *   （computeNodeSize(真实宽高)）决定，与上传路径一致。
  *
- * 切换动画：临时给节点 style 加 width/height transition，动画结束后移除，
- * 避免影响拖拽调整大小；连续切换时重置计时器保证动画连续。
+ * 切换动画：只把 width/height transition 临时写在节点 DOM wrapper 上，动画结束
+ * 后移除；不进入文档数据与撤销历史（避免异步清理与历史条目 / Agent 事务竞态）。
+ * 连续切换时重置计时器保证动画连续。
  *
  * 通用解析任意 "W:H" 格式，未来新增比例无需修改此逻辑。
  */
@@ -26,7 +28,17 @@ import { ratioToNodeSize } from "./ratio-size-pure";
 const ANIM_MS = 200;
 const transitionTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
-export function applyRatioToNode(nodeId: string, ratio: string) {
+function setWrapperTransition(nodeId: string, transition: string): void {
+  if (typeof document === "undefined") return;
+  for (const el of document.querySelectorAll<HTMLElement>(".react-flow__node[data-id]")) {
+    if (el.dataset.id === nodeId) {
+      el.style.transition = transition;
+      return;
+    }
+  }
+}
+
+export function applyRatioToNode(nodeId: string, ratio: string, history: HistoryOrigin = { kind: "skip" }) {
   const size = ratioToNodeSize(ratio);
   if (!size) return;
   const node = useCanvasStore.getState().nodes.find((n) => n.id === nodeId);
@@ -39,31 +51,20 @@ export function applyRatioToNode(nodeId: string, ratio: string) {
   const prev = transitionTimers.get(nodeId);
   if (prev) clearTimeout(prev);
 
-  // updateNodeData 的 style 是整体替换，需保留原 style 其余字段
+  setWrapperTransition(nodeId, `width ${ANIM_MS}ms ease, height ${ANIM_MS}ms ease`);
+  // updateNodeData 的 style 是整体替换，需保留原 style 其余字段；旧文档可能残留
+  // transition 样式，一并清除，文档只保存几何。
+  const baseStyle = { ...(node.style ?? {}) } as Record<string, unknown>;
+  delete baseStyle.transition;
   useCanvasStore.getState().updateNodeData(
     nodeId,
     {},
-    {
-      ...(node.style ?? {}),
-      width,
-      height,
-      transition: `width ${ANIM_MS}ms ease, height ${ANIM_MS}ms ease`,
-    },
-    { skipHistory: true, saveIntent: "immediate" },
+    { ...baseStyle, width, height },
+    { history, saveIntent: "immediate" },
   );
 
-  // 动画结束后移除 transition，拖拽调整大小不受影响。
-  // 该清理也是同一次比例切换写回的收尾，继续以 immediate 落盘，避免把刚落盘的
-  // 立即保存重新压回 2s 防抖（否则节点样式在服务端延迟收敛）。
   transitionTimers.set(nodeId, setTimeout(() => {
     transitionTimers.delete(nodeId);
-    const n = useCanvasStore.getState().nodes.find((x) => x.id === nodeId);
-    if (!n) return;
-    useCanvasStore.getState().updateNodeData(
-      nodeId,
-      {},
-      { ...(n.style ?? {}), transition: undefined },
-      { skipHistory: true, saveIntent: "immediate" },
-    );
+    setWrapperTransition(nodeId, "");
   }, ANIM_MS + 60));
 }

@@ -108,6 +108,66 @@ describe("useHistoryStore 实体补丁双栈", () => {
     expect(useHistoryStore.getState().undoStack).toHaveLength(2);
   });
 
+  it("边快照按 sinceToken 同步/移除，不影响更早条目", () => {
+    const edge = (data: Record<string, unknown>) =>
+      ({ id: "e1", source: "n1", target: "n2", data }) as never;
+    const olderToken = {};
+    const token = {};
+    useHistoryStore.getState().pushEntry({
+      token: olderToken,
+      patch: {
+        edges: { changes: [{ id: "e1", before: edge({ v: 1 }), after: edge({ v: 2 }) }] },
+      },
+    });
+    useHistoryStore.getState().pushEntry({
+      token,
+      patch: {
+        edges: { changes: [{ id: "e1", before: edge({ v: 2 }), after: edge({ v: 3 }) }] },
+      },
+    });
+
+    useHistoryStore.getState().transformEdgeSnapshots(
+      "e1",
+      (item) => ({ ...item, data: { ...(item.data as object), synced: true } }) as never,
+      token,
+    );
+    const older = useHistoryStore.getState().undoStack[0]!.patch.edges!.changes[0]!;
+    const newer = useHistoryStore.getState().undoStack[1]!.patch.edges!.changes[0]!;
+    expect((older.after as { data: Record<string, unknown> }).data).toEqual({ v: 2 });
+    expect((newer.before as { data: Record<string, unknown> }).data).toEqual({ v: 2, synced: true });
+    expect((newer.after as { data: Record<string, unknown> }).data).toEqual({ v: 3, synced: true });
+
+    useHistoryStore.getState().removeEdgeSnapshots(new Set(["e1"]), token);
+    expect(useHistoryStore.getState().undoStack).toHaveLength(1);
+    expect(useHistoryStore.getState().undoStack[0]?.token).toBe(olderToken);
+  });
+
+  it("快照变换使 before/after 等价时移除空变化与空条目", () => {
+    const node = (label: string) => ({ id: "n1", type: "text-node", position: { x: 0, y: 0 }, data: { label } }) as never;
+    useHistoryStore.getState().pushEntry({
+      token: {},
+      patch: { nodes: { changes: [{ id: "n1", before: node("a"), after: node("b") }] } },
+    });
+    const beforeVersion = useHistoryStore.getState().version;
+    useHistoryStore.getState().transformNodeSnapshots("n1", () => node("same"));
+    expect(useHistoryStore.getState().undoStack).toHaveLength(0);
+    expect(useHistoryStore.getState().version).toBe(beforeVersion + 1);
+  });
+
+  it("栈深上限不淘汰活动事务的 pending 占位，提交仍能命中栈位", () => {
+    const token = {};
+    useHistoryStore.getState().reserveEntry(token);
+    for (let i = 0; i < 55; i += 1) {
+      useHistoryStore.getState().pushEntry(makeEntry(`n${i}`));
+    }
+    expect(useHistoryStore.getState().undoStack).toHaveLength(50);
+    expect(useHistoryStore.getState().undoStack.some((entry) => entry.token === token)).toBe(true);
+    useHistoryStore.getState().commitEntry(token, patchWithNode("pending-node"));
+    const committed = useHistoryStore.getState().undoStack.find((entry) => entry.token === token);
+    expect(committed?.pending).toBeFalsy();
+    expect(committed?.patch.nodes?.changes[0]?.id).toBe("pending-node");
+  });
+
   it("50 条上限淘汰最旧条目；clear 递增 version", () => {
     for (let i = 0; i < 55; i += 1) {
       useHistoryStore.getState().pushEntry(makeEntry(`n${i}`));

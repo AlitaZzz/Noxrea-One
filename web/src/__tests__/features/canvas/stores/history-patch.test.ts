@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   applyHistoryPatch,
+  applyJsonTransition,
   diffHistoryStates,
   isHistoryPatchEmpty,
 } from "@/features/canvas/stores/history-patch";
@@ -71,6 +72,12 @@ describe("history-patch diff / apply", () => {
     );
     expect(patch.nodes?.beforeOrder).toBeUndefined();
     expect(patch.nodes?.afterOrder).toBeUndefined();
+  });
+
+  it("嵌套转换只删除字段时，缺失目标不得写出 undefined own key", () => {
+    const result = applyJsonTransition({}, { a: { x: 1 } }, { a: {} }) as Record<string, unknown>;
+    expect(Object.prototype.hasOwnProperty.call(result, "a")).toBe(false);
+    expect(result).toEqual({});
   });
 
   it("相同文档状态返回空补丁", () => {

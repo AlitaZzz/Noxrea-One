@@ -130,7 +130,7 @@ export class ResizeSession {
   }
 
   /**
-   * 开始缩放：冻结起点几何、wrapper、原始行内尺寸与历史快照。
+   * 开始缩放：冻结起点几何、wrapper 与原始行内尺寸。
    * 节点或 wrapper 不存在时不建立会话。
    */
   begin(options: ResizeBeginOptions): boolean {
@@ -164,6 +164,7 @@ export class ResizeSession {
     this.lastPointer = options.pointer;
     this.pendingPointer = null;
     this.lastApplied = null;
+    useCanvasRuntimeStore.getState().setForcedFullReason(options.nodeId, "resizing", true);
     this.attachListeners();
     return true;
   }
@@ -355,6 +356,9 @@ export class ResizeSession {
   }
 
   private reset(): void {
+    if (this.nodeId) {
+      useCanvasRuntimeStore.getState().setForcedFullReason(this.nodeId, "resizing", false);
+    }
     this.detachListeners();
     this.active = false;
     this.commitPending = false;

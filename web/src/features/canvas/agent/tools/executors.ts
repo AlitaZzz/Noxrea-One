@@ -1,7 +1,7 @@
 /**
  * 画布 Agent 工具执行器。
  * 接收后端下发的 tool_call，在画布上执行对应操作，并把结果整理成回传给模型的文本。
- * 所有变更通过 {skipHistory:true} 落库，由调用方在每轮结束后统一压一次历史快照，
+ * 所有变更通过显式 history origin 落库（调用方传入回合事务 token），
  * 保证 agent 的一批操作 = 用户的一次撤销。
  *
  * 文案双轨契约：本文件的 content 文本是【模型协议文本】，刻意保持中文不随
@@ -23,18 +23,12 @@ import { getCanvasAgentRuntime } from "@/features/canvas/agent/Runtime";
 import { serializeCanvasState } from "@/features/canvas/agent/tools/canvas-state";
 import type { AgentToolCall, AgentToolResult } from "@/features/canvas/agent/types";
 import { beginAgentActing, endAgentActing } from "@/features/canvas/agent/user-action-tracker";
+import { createDefaultNode, createEdge, duplicateNode } from "@/features/canvas/node-defaults";
 import {
-  createAudioNode,
-  createEdge,
-  createGroupNode,
-  createImageNode,
-  createTextNode,
-  createTimelineNode,
-  createVideoNode,
-  directorNode as createDirectorNode,
-  duplicateNode,
-} from "@/features/canvas/node-defaults";
-import { canConnect, getNodeConnectionOutputTypes } from "@/features/canvas/registry/node-registry";
+  canConnect,
+  getNodeConnectionOutputTypes,
+  getNodeDefinitionByKind,
+} from "@/features/canvas/registry/node-registry";
 import { nodeAcceptsInput } from "@/features/canvas/shared/connection-rules";
 import { buildNodeIndex, nodeAbsolutePosition } from "@/features/canvas/shared/group-bounds";
 import { isGroupNode, memberParentId } from "@/features/canvas/shared/group-membership";
@@ -52,6 +46,7 @@ import {
   markDirtyImmediate,
   useCanvasStore,
 } from "@/features/canvas/stores/canvas-store";
+import type { HistoryOrigin } from "@/features/canvas/stores/history-recorder";
 import { timelineLabelFrom } from "@/features/canvas/timeline/model";
 import type { AnyNode, ImageGenSettings, TextGenSettings, TextNodeData, VideoGenSettings } from "@/features/canvas/types";
 import { NODE_TYPE } from "@/lib/constants";
@@ -62,30 +57,9 @@ import type { ModelCapability } from "@/lib/types/models";
 
 // 工具 kind 枚举是 LLM 契约（与 NODE_TYPE 的 "-node" 后缀持久化词汇刻意解耦），
 // 须与 server/services/agent/tools/definitions.ts 的 NODE_KINDS 保持一致（跨包无法共享类型）
-const TOOL_NODE_KINDS = ["text", "image", "video", "audio", "director", "group"] as const;
+const TOOL_NODE_KINDS = ["text", "image", "video", "audio", "director"] as const;
 type ToolNodeKind = (typeof TOOL_NODE_KINDS)[number];
 type CanvasNodeType = (typeof NODE_TYPE)[keyof typeof NODE_TYPE];
-
-/** 工具 kind → 画布节点类型。Record<ToolNodeKind, …> 保证新增 kind 漏写映射时编译报错 */
-const KIND_TO_NODE_TYPE: Record<ToolNodeKind, CanvasNodeType> = {
-  text: NODE_TYPE.TEXT,
-  image: NODE_TYPE.IMAGE,
-  video: NODE_TYPE.VIDEO,
-  audio: NODE_TYPE.AUDIO,
-  director: NODE_TYPE.DIRECTOR,
-  group: NODE_TYPE.GROUP,
-};
-
-const NODE_FACTORIES: Record<CanvasNodeType, (at: { x: number; y: number }) => AnyNode> = {
-  [NODE_TYPE.TEXT]: createTextNode,
-  [NODE_TYPE.IMAGE]: createImageNode,
-  [NODE_TYPE.VIDEO]: createVideoNode,
-  [NODE_TYPE.AUDIO]: createAudioNode,
-  [NODE_TYPE.DIRECTOR]: createDirectorNode,
-  [NODE_TYPE.GROUP]: (at) => createGroupNode(at, { width: 480, height: 320 }),
-  // 工具 kind 暂不包含时间线；工厂表按节点类型穷举，新增类型必须在此登记
-  [NODE_TYPE.TIMELINE]: createTimelineNode,
-};
 
 function nodeSize(n: AnyNode): { width: number; height: number } {
   return {
@@ -159,7 +133,7 @@ function strArray(v: unknown): string[] {
 }
 
 /** create_node：批量创建节点，支持 content/prompt/title 预填、params 生成参数与 connectTo 连线 */
-function execCreateNode(args: ToolArgs): ExecOutcome {
+function execCreateNode(args: ToolArgs, history: HistoryOrigin): ExecOutcome {
   const items = Array.isArray(args.nodes) ? args.nodes : [];
   if (items.length === 0) return { content: "未提供 nodes 参数，已忽略。", mutated: false, failed: true };
 
@@ -189,8 +163,13 @@ function execCreateNode(args: ToolArgs): ExecOutcome {
       lines.push(`${i + 1}. kind「${rawKind}」不支持（可选：${TOOL_NODE_KINDS.join("/")}），已跳过`);
       continue;
     }
-    const kind = KIND_TO_NODE_TYPE[rawKind as ToolNodeKind];
-    const node = NODE_FACTORIES[kind]({ x: 0, y: 0 });
+    const definition = getNodeDefinitionByKind(rawKind as ToolNodeKind);
+    if (!definition) {
+      lines.push(`${i + 1}. kind「${rawKind}」不支持（可选：${TOOL_NODE_KINDS.join("/")}），已跳过`);
+      continue;
+    }
+    const kind = definition.type as CanvasNodeType;
+    const node = createDefaultNode(kind, { position: { x: 0, y: 0 } });
     const content = str(item.content);
     const prompt = str(item.prompt);
     const filled = fillNodeData(node, {
@@ -326,10 +305,10 @@ function execCreateNode(args: ToolArgs): ExecOutcome {
     }
   }
 
-  store.addNodes(created, { skipHistory: true });
+  store.addNodes(created, { history });
 
   if (newEdges.length > 0) {
-    useCanvasStore.getState().setEdges([...useCanvasStore.getState().edges, ...newEdges], { skipHistory: true });
+    useCanvasStore.getState().setEdges([...useCanvasStore.getState().edges, ...newEdges], { history });
   }
 
   let content = `已创建 ${created.length} 个节点：\n${lines.join("\n")}`;
@@ -505,7 +484,7 @@ function applyAgentParams(
 }
 
 /** update_node：更新文本正文 / 生成提示词 / 标题 / 生成参数 */
-function execUpdateNode(args: ToolArgs): ExecOutcome {
+function execUpdateNode(args: ToolArgs, history: HistoryOrigin): ExecOutcome {
   const nodeId = str(args.nodeId);
   if (!nodeId) return { content: "缺少 nodeId。", mutated: false, failed: true };
 
@@ -549,7 +528,7 @@ function execUpdateNode(args: ToolArgs): ExecOutcome {
       const written = Object.entries(paramPatch).map(([k, v]) => `${k}=${String(v)}`);
       paramLines = [`参数已写入：${written.join(", ")}`, ...pLines];
       const ratio = paramPatch.ratio;
-      if (typeof ratio === "string") applyRatioToNode(nodeId, ratio); // 空节点占位框跟随比例（与面板一致）
+      if (typeof ratio === "string") applyRatioToNode(nodeId, ratio, history); // 空节点占位框跟随比例（与面板一致）
     } else {
       paramLines = pLines;
     }
@@ -566,7 +545,7 @@ function execUpdateNode(args: ToolArgs): ExecOutcome {
   }
 
   useCanvasStore.getState().updateNodeData(nodeId, patch, undefined, {
-    skipHistory: true,
+    history,
     saveIntent: "immediate",
   });
   let result = `已更新节点 ${nodeId}。`;
@@ -575,7 +554,7 @@ function execUpdateNode(args: ToolArgs): ExecOutcome {
 }
 
 /** delete_nodes：删除节点（级联清边） */
-function execDeleteNodes(args: ToolArgs): ExecOutcome {
+function execDeleteNodes(args: ToolArgs, history: HistoryOrigin): ExecOutcome {
   const ids = strArray(args.nodeIds);
   if (ids.length === 0) return { content: "未提供 nodeIds。", mutated: false, failed: true };
 
@@ -587,7 +566,7 @@ function execDeleteNodes(args: ToolArgs): ExecOutcome {
   // 实际删除数按执行前后差值计：容器型语义下删组连带成员、组被清空自动
   // 剔除，均不在入参清单里——差值是唯一真实口径，与 removeNodes 实现解耦
   const before = useCanvasStore.getState().nodes.length;
-  useCanvasStore.getState().removeNodes(found, { skipHistory: true });
+  useCanvasStore.getState().removeNodes(found, { history });
   const removed = before - useCanvasStore.getState().nodes.length;
   let content = `已删除 ${removed} 个节点。`;
   if (missing.length) content += `\n以下 id 不存在，已跳过：${missing.join(", ")}`;
@@ -595,7 +574,7 @@ function execDeleteNodes(args: ToolArgs): ExecOutcome {
 }
 
 /** connect_nodes：在已有节点间连线 */
-function execConnectNodes(args: ToolArgs): ExecOutcome {
+function execConnectNodes(args: ToolArgs, history: HistoryOrigin): ExecOutcome {
   const items = Array.isArray(args.edges) ? args.edges : [];
   if (items.length === 0) return { content: "未提供 edges。", mutated: false, failed: true };
 
@@ -636,7 +615,7 @@ function execConnectNodes(args: ToolArgs): ExecOutcome {
     newEdges.push(createEdge(source, target));
   }
   if (newEdges.length > 0) {
-    useCanvasStore.getState().setEdges([...useCanvasStore.getState().edges, ...newEdges], { skipHistory: true });
+    useCanvasStore.getState().setEdges([...useCanvasStore.getState().edges, ...newEdges], { history });
   }
   let content = newEdges.length ? `已创建 ${newEdges.length} 条连线。` : "没有可创建的连线。";
   if (errors.length) content += `\n跳过：${[...new Set(errors)].join("；")}`;
@@ -644,7 +623,7 @@ function execConnectNodes(args: ToolArgs): ExecOutcome {
 }
 
 /** delete_edges：按 source→target 删除连线（方向敏感，同名反向线不受影响） */
-function execDeleteEdges(args: ToolArgs): ExecOutcome {
+function execDeleteEdges(args: ToolArgs, history: HistoryOrigin): ExecOutcome {
   const items = Array.isArray(args.edges) ? args.edges : [];
   if (items.length === 0) return { content: "未提供 edges。", mutated: false, failed: true };
 
@@ -666,14 +645,14 @@ function execDeleteEdges(args: ToolArgs): ExecOutcome {
   }
   if (edgeIds.length === 0) return { content: "没有匹配的连线可删。", mutated: false, failed: true };
 
-  useCanvasStore.getState().removeEdges(edgeIds, { skipHistory: true });
+  useCanvasStore.getState().removeEdges(edgeIds, { history });
   let content = `已删除 ${edgeIds.length} 条连线。`;
   if (skipped.length) content += `\n跳过：${[...new Set(skipped)].join("；")}`;
   return { content, mutated: true };
 }
 
 /** duplicate_node：复制节点（含提示词/参数/已生成内容；不复制连线） */
-function execDuplicateNode(args: ToolArgs): ExecOutcome {
+function execDuplicateNode(args: ToolArgs, history: HistoryOrigin): ExecOutcome {
   const nodeId = str(args.nodeId);
   if (!nodeId) return { content: "缺少 nodeId。", mutated: false, failed: true };
 
@@ -706,13 +685,13 @@ function execDuplicateNode(args: ToolArgs): ExecOutcome {
   });
   // 单节点副本不继承结构归属（duplicateNode 已统一剥离 parentId），
   // 否则会「串」到原组
-  store.addNodes([copy], { skipHistory: true });
+  store.addNodes([copy], { history });
 
   return { content: `已复制节点 ${nodeId} → ${copy.id}（位于原节点旁）。`, mutated: true };
 }
 
 /** move_node：移动节点到坐标 / 视口中心 / 参照节点旁 */
-function execMoveNode(args: ToolArgs): ExecOutcome {
+function execMoveNode(args: ToolArgs, history: HistoryOrigin): ExecOutcome {
   const nodeId = str(args.nodeId);
   if (!nodeId) return { content: "缺少 nodeId。", mutated: false, failed: true };
 
@@ -753,16 +732,17 @@ function execMoveNode(args: ToolArgs): ExecOutcome {
 
   useCanvasStore.getState().setNodes(
     nodes.map((n) => (n.id === nodeId ? { ...n, position } : n)),
+    { history },
   );
   markDirtyImmediate();
   return { content: `已移动节点 ${nodeId} 到 (${Math.round(target.x)}, ${Math.round(target.y)})。`, mutated: true };
 }
 
 /** arrange_canvas：整理布局（并入 agent 回合的一次撤销，不自压快照） */
-function execArrangeCanvas(): ExecOutcome {
+function execArrangeCanvas(history: HistoryOrigin): ExecOutcome {
   const rt = getCanvasAgentRuntime();
   if (!rt) return { content: "画布尚未就绪，无法整理。", mutated: false, failed: true };
-  const moved = rt.tidyCanvas({ skipHistory: true });
+  const moved = rt.tidyCanvas({ history, suppressTracking: true });
   return moved
     ? { content: "已整理画布布局。", mutated: true }
     : { content: "画布布局已经整齐，无需整理。", mutated: false };
@@ -961,20 +941,23 @@ function execSelectNodes(args: ToolArgs): ExecOutcome {
 }
 
 /** 分发执行一个工具调用 */
-export function executeCanvasToolCall(call: AgentToolCall): AgentToolResult {
+export function executeCanvasToolCall(
+  call: AgentToolCall,
+  history: HistoryOrigin = { kind: "skip" },
+): AgentToolResult {
   let out: ExecOutcome;
   // agent 自己的写回不进用户操作历史（防双计），操作期间 subscription 直接跳过
   beginAgentActing();
   try {
     switch (call.name) {
-      case "create_node": out = execCreateNode(call.args); break;
-      case "update_node": out = execUpdateNode(call.args); break;
-      case "delete_nodes": out = execDeleteNodes(call.args); break;
-      case "connect_nodes": out = execConnectNodes(call.args); break;
-      case "delete_edges": out = execDeleteEdges(call.args); break;
-      case "duplicate_node": out = execDuplicateNode(call.args); break;
-      case "move_node": out = execMoveNode(call.args); break;
-      case "arrange_canvas": out = execArrangeCanvas(); break;
+      case "create_node": out = execCreateNode(call.args, history); break;
+      case "update_node": out = execUpdateNode(call.args, history); break;
+      case "delete_nodes": out = execDeleteNodes(call.args, history); break;
+      case "connect_nodes": out = execConnectNodes(call.args, history); break;
+      case "delete_edges": out = execDeleteEdges(call.args, history); break;
+      case "duplicate_node": out = execDuplicateNode(call.args, history); break;
+      case "move_node": out = execMoveNode(call.args, history); break;
+      case "arrange_canvas": out = execArrangeCanvas(history); break;
       case "set_viewport": out = execSetViewport(call.args); break;
       case "select_nodes": out = execSelectNodes(call.args); break;
       case "get_canvas_state": out = execGetCanvasState(call.args); break;

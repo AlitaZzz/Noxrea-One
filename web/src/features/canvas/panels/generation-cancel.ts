@@ -8,9 +8,14 @@
  */
 import { generationApi } from "@/features/canvas/api/generation-api";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
+import { transformActiveNodeSnapshots } from "@/features/canvas/stores/history-recorder";
+import {
+  mergeHistoryNodePatch,
+  useHistoryStore,
+} from "@/features/canvas/stores/history-store";
 import type { MediaGenFields } from "@/features/canvas/types";
 
-import { popPreGenSnapshot, withPreGenHistoryToken } from "./use-generation-submit";
+import { popPreGenSnapshot, preGenHistoryOrigin } from "./use-generation-submit";
 
 interface CancelGenerationOptions {
   nodeId: string;
@@ -31,21 +36,28 @@ export function cancelGeneration({
     const tid = (node?.data as MediaGenFields)?.taskBinding?.taskId;
     if (tid) {
       generationApi.cancelGenerationTask(tid).catch(() => {});
-      withPreGenHistoryToken(tid, () => {
-        useCanvasStore.getState().updateNodeData(
-          nodeId,
-          { taskBinding: undefined },
-          undefined,
-          { skipHistory: true, saveIntent: "immediate" },
-        );
-      });
+      useCanvasStore.getState().updateNodeData(
+        nodeId,
+        { taskBinding: undefined },
+        undefined,
+        { history: preGenHistoryOrigin(tid), saveIntent: "immediate" },
+      );
+      // 取消后历史快照不得再复活该任务的 taskBinding（含更早的可重试失败条目，
+      // 否则撤销/重做会复活已取消任务及其重试入口）
+      const clearBinding = (node: import("@/features/canvas/types").AnyNode) => {
+        const binding = (node.data as MediaGenFields).taskBinding;
+        if (binding?.taskId !== tid) return node;
+        return mergeHistoryNodePatch(node, { taskBinding: undefined });
+      };
+      useHistoryStore.getState().transformNodeSnapshots(nodeId, clearBinding);
+      transformActiveNodeSnapshots(nodeId, clearBinding);
       popPreGenSnapshot(tid);
     } else {
       useCanvasStore.getState().updateNodeData(
         nodeId,
         { taskBinding: undefined },
         undefined,
-        { skipHistory: true, saveIntent: "immediate" },
+        { history: { kind: "skip" }, saveIntent: "immediate" },
       );
     }
   }

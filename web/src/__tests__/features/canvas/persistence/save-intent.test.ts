@@ -48,7 +48,7 @@ describe("画布保存意图", () => {
   });
 
   it("节点写入口按 saveIntent 只发出一次对应意图（不先发 debounced 再补 immediate）", () => {
-    useCanvasStore.getState().addNodes([node("a")], { skipHistory: true });
+    useCanvasStore.getState().addNodes([node("a")], { history: { kind: "skip" } });
     vi.mocked(saveManager.markDirty).mockClear();
     vi.mocked(saveManager.markDirtyImmediate).mockClear();
 

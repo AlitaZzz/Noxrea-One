@@ -250,7 +250,7 @@ export default function DeletableEdge(props: EdgeProps) {
             onClick={(e) => {
               e.stopPropagation();
               // 离散删除：必定压栈
-              useCanvasStore.getState().removeEdges([id], { forceHistory: true });
+              useCanvasStore.getState().removeEdges([id], { history: { kind: "step" } });
             }}
             style={{
               left: buttonX,

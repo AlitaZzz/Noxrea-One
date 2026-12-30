@@ -8,6 +8,7 @@
 
 import { toProjectSummary, updateProjectRevision, upsertProjectSummary } from "@/entities/project";
 import { runSuppressed } from "@/features/canvas/agent/user-action-tracker";
+import { cancelTidyAnimation } from "@/features/canvas/hooks/use-tidy-animation";
 import { clearPreGenSnapshots } from "@/features/canvas/panels/use-generation-submit";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { resetHistoryRecorder } from "@/features/canvas/stores/history-recorder";
@@ -88,6 +89,9 @@ export function handleCanvasHandshake(
   // 首次进入 / 跨项目返回：先恢复内容（恢复抛错时槽位未持有，重连握手重走
   // 采纳路径自愈），再持有租约。摘要 upsert 与内容恢复之间不插入 await。
   upsertProjectSummary(toProjectSummary(project));
+  // 采纳新内容前先停掉旧文档上可能仍在播放的整理动画（否则旧目标位置会在
+  // 恢复后继续逐帧写入 / 完成时标脏，污染新采纳文档）
+  cancelTidyAnimation();
   runSuppressed(() => useCanvasStore.getState().restoreFromProject(projectId, project));
   // 以清洗、规范化后的握手快照作为已确认基线（后续 operations diff 的比较起点），
   // 并启动本地保存记录检查 / 待同步批次重放。

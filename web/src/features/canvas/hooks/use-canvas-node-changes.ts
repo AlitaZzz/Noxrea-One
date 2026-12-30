@@ -50,7 +50,7 @@ export function useCanvasNodeChanges({
         positions,
       );
       if (!changed) return;
-      setNodes(next);
+      setNodes(next, { history: { kind: "coalesce" } });
       markDirty();
     },
     [setNodes],
@@ -97,6 +97,10 @@ export function useCanvasNodeChanges({
         const runtime = useCanvasRuntimeStore.getState();
         for (const change of dimensionChanges) {
           if (!change.dimensions) continue;
+          // 上传预览期的尺寸由运行态 previewSize 投影覆盖，DOM 量到的预览尺寸
+          // 不得写入 measured（否则上传结束后残留为旧预览尺寸）
+          const upload = runtime.uploadsByNodeId.get(change.id);
+          if (upload?.uploading && upload.previewSize) continue;
           runtime.setMeasured(change.id, {
             width: change.dimensions.width,
             height: change.dimensions.height,

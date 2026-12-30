@@ -95,7 +95,7 @@ describe("Agent 回合撤销快照时序", () => {
 
     // 续轮请求发出前注入用户中途编辑（真实时序：工具已执行、模型还在续轮）
     mocks.submitToolResults.mockImplementation(async () => {
-      useCanvasStore.getState().addNodes([makeNode("user-node")], { forceHistory: true });
+      useCanvasStore.getState().addNodes([makeNode("user-node")], { history: { kind: "step" } });
       return sseResponse(doneEmptyFrame);
     });
     mocks.streamAgent.mockResolvedValue(sseResponse(moveNodeFrame("n1")));
@@ -127,9 +127,11 @@ describe("Agent 回合撤销快照时序", () => {
     expect(undoAction()).toBe(true);
     expect(nodeOf("n1")!.position).toEqual({ x: 0, y: 0 });
 
-    // 回合撤销记录登记（版本号取压栈时刻；用户中途编辑已使其失效）
+    // 回合撤销记录登记（token 指向回合条目；用户中途编辑 / 撤销后已不在 undo 栈顶）
     expect(result.current.lastTurnUndo).not.toBeNull();
-    expect(result.current.lastTurnUndo!.version).not.toBe(useHistoryStore.getState().version);
+    expect(result.current.lastTurnUndo!.token).not.toBe(
+      useHistoryStore.getState().undoStack.at(-1)?.token ?? null,
+    );
   });
 
   it("回合未产生任何画布变更：快照补偿弹出，撤销栈不留无效步", async () => {

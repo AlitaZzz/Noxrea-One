@@ -13,6 +13,7 @@ import {
   attachNodesToGroup,
   detachGroupMembers,
   groupSelectedNodes,
+  ungroupSelectedNodes,
 } from "@/features/canvas/hooks/use-group-operations";
 import { buildNodeIndex } from "@/features/canvas/shared/group-bounds";
 import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
@@ -250,5 +251,24 @@ describe("useGroupOperations onGroupNodes", () => {
     expect(
       memberB.position.y + Number(memberB.style?.height) + GROUP_NODE_PADDING,
     ).toBe(Number(group.style?.height));
+  });
+});
+
+
+describe("ungroupSelectedNodes 选区保持", () => {
+  it("混合选中组 + 非组节点：解组保留原选中非组节点并加入被释放成员", () => {
+    const g = groupNode("g1", 0, 0);
+    const memberNode = { ...node("m1", 20, 20), parentId: "g1" } as AnyNode;
+    const other = node("n1", 500, 0);
+    useCanvasStore.setState({ nodes: [g, memberNode, other], edges: [] });
+    useCanvasRuntimeStore.getState().setSelectedNodeIds(["g1", "n1"]);
+
+    ungroupSelectedNodes();
+
+    const selected = useCanvasRuntimeStore.getState().selectedNodeIds;
+    expect(selected.has("n1")).toBe(true);
+    expect(selected.has("m1")).toBe(true);
+    expect(selected.has("g1")).toBe(false);
+    expect(useCanvasStore.getState().nodes.some((n) => n.id === "g1")).toBe(false);
   });
 });

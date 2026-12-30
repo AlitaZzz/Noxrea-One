@@ -5,11 +5,11 @@
  * 写入完成后只发出有界保存意图，不导入保存器、不决定保存时机；React 适配与
  * `flushAndWait` 位于 canvas-store。视口高频变更走模块级变量以避免重渲染循环。
  */
+import { canonicalizeCanvasDocumentValue } from "@leosa/shared/canvas-document";
 import type { Edge } from "@xyflow/react";
 import { createStore } from "zustand/vanilla";
 
 import { emitCanvasSaveIntent } from "@/features/canvas/persistence/save-intent";
-import { pruneEdgesToCapability } from "@/features/canvas/shared/connection-rules";
 import { buildNodeIndex, nodeAbsolutePosition } from "@/features/canvas/shared/group-bounds";
 import {
   isGroupNode,
@@ -20,7 +20,7 @@ import {
 import { assertUniqueNodeIds } from "@/features/canvas/shared/node-identity";
 import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
 import { useHistoryStore } from "@/features/canvas/stores/history-store";
-import type { AnyEdge, AnyNode, CanvasSaveSnapshot } from "@/features/canvas/types";
+import type { AnyNode, CanvasSaveSnapshot } from "@/features/canvas/types";
 import { useUploadProgressStore } from "@/features/canvas/upload/upload-progress-store";
 import { DEFAULT_SNAP_ENABLED, DEFAULT_SNAP_GRID_SIZE, DEFAULT_VIEWPORT } from "@/lib/constants";
 import type { ViewportState } from "@/lib/types/canvas";
@@ -28,9 +28,10 @@ import { nodeRectOf } from "@/lib/utils/image-utils";
 
 import {
   beginHistorySessionBatch,
-  beginSyncHistoryBatch,
+  createHistoryBatchToken,
   endHistorySessionBatch,
-  endSyncHistoryBatch,
+  finishHistoryBatch,
+  type HistoryOrigin,
   type HistorySessionOwner,
   recordDocumentTransition,
   resetHistoryRecorder,
@@ -39,14 +40,14 @@ import {
 
 /**
  * 同步批量守卫：同一原子操作内多步写入只占一条历史。
- * try/finally 保证 fn 抛错也配对退出，批量深度不会泄漏。
+ * 写入方把回调参数作为显式 `history` origin 传给各写入调用。
  */
-export function withHistoryBatch<T>(fn: () => T): T {
-  beginSyncHistoryBatch();
+export function withHistoryBatch<T>(fn: (origin: HistoryOrigin) => T): T {
+  const token = createHistoryBatchToken();
   try {
-    return fn();
+    return fn({ kind: "batch", token });
   } finally {
-    endSyncHistoryBatch();
+    finishHistoryBatch(token);
   }
 }
 
@@ -124,12 +125,9 @@ export function getLiveViewport(): ViewportState {
   return _liveViewport;
 }
 
-/** 压栈选项：skipHistory 跳过；forceHistory 离散操作绕过节流必定压栈 */
+/** 历史来源显式选项（缺省 coalesce；skip 永不进入历史）。 */
 export interface HistoryPushOptions {
-  skipHistory?: boolean;
-  forceHistory?: boolean;
-  /** 批量合并归属；只有同 scope 的首次压栈生效。 */
-  historyScope?: string;
+  history?: HistoryOrigin;
 }
 
 /** 节点写入的保存意图；默认 debounced（连续编辑），离散提交显式传 immediate */
@@ -437,7 +435,7 @@ export const canvasDocumentStore = createStore<CanvasState>()((set, get) => ({
       new Set(get().nodes.map((n) => n.id)),
       new Set(get().edges.map((e) => e.id)),
     );
-    recordDocumentTransition(before, { nodes: get().nodes, edges: get().edges }, options);
+    recordDocumentTransition(before, { nodes: get().nodes, edges: get().edges }, { origin: options?.history });
   },
   getNodes: () => get().nodes,
   setEdges: (edges, options) => {
@@ -447,7 +445,7 @@ export const canvasDocumentStore = createStore<CanvasState>()((set, get) => ({
       new Set(get().nodes.map((n) => n.id)),
       new Set(get().edges.map((e) => e.id)),
     );
-    recordDocumentTransition(before, { nodes: get().nodes, edges: get().edges }, options);
+    recordDocumentTransition(before, { nodes: get().nodes, edges: get().edges }, { origin: options?.history });
   },
   addNodes: (nodes, options) => {
     const before = { nodes: get().nodes, edges: get().edges };
@@ -461,13 +459,13 @@ export const canvasDocumentStore = createStore<CanvasState>()((set, get) => ({
       // 不能依赖调用方先按合法顺序组织数组
       return { nodes: orderGroupsBeforeMembers(latestNodes) };
     });
-    recordDocumentTransition(before, { nodes: get().nodes, edges: get().edges }, options);
+    recordDocumentTransition(before, { nodes: get().nodes, edges: get().edges }, { origin: options?.history });
     emitCanvasSaveIntent({ kind: "immediate" });
   },
   addEdges: (edges, options) => {
     const before = { nodes: get().nodes, edges: get().edges };
     set((s) => ({ edges: [...s.edges, ...edges] }));
-    recordDocumentTransition(before, { nodes: get().nodes, edges: get().edges }, options);
+    recordDocumentTransition(before, { nodes: get().nodes, edges: get().edges }, { origin: options?.history });
     emitCanvasSaveIntent({ kind: "immediate" });
   },
   updateNodeData: (nodeId, data, style, options) => {
@@ -479,11 +477,11 @@ export const canvasDocumentStore = createStore<CanvasState>()((set, get) => ({
           : n
       ),
     }));
-    recordDocumentTransition(before, { nodes: get().nodes, edges: get().edges }, options);
+    recordDocumentTransition(before, { nodes: get().nodes, edges: get().edges }, { origin: options?.history });
     emitCanvasSaveIntent({ kind: options?.saveIntent ?? "debounced" });
   },
   updateNodeVisual: (nodeId, patch) => {
-    const { data, style, position, skipHistory, forceHistory, historyScope, saveIntent } = patch;
+    const { data, style, position, history, saveIntent } = patch;
     if (position) {
       // 位置、尺寸、数据同批写入一次：分两次 set 会触发两轮全画布重渲染，
       // 缩放这类逐帧操作下掉帧会直接表现为「框不跟手」（原事件总线合并写语义）
@@ -502,14 +500,12 @@ export const canvasDocumentStore = createStore<CanvasState>()((set, get) => ({
         ),
       }));
       recordDocumentTransition(before, { nodes: get().nodes, edges: get().edges }, {
-        skipHistory,
-        forceHistory,
-        historyScope,
+        origin: history,
       });
       emitCanvasSaveIntent({ kind: saveIntent ?? "debounced" });
       return;
     }
-    get().updateNodeData(nodeId, data ?? {}, style, { skipHistory, forceHistory, historyScope, saveIntent });
+    get().updateNodeData(nodeId, data ?? {}, style, { history, saveIntent });
   },
   removeNodes: (nodeIds, options) => {
     const before = { nodes: get().nodes, edges: get().edges };
@@ -554,7 +550,7 @@ export const canvasDocumentStore = createStore<CanvasState>()((set, get) => ({
       new Set(get().nodes.map((n) => n.id)),
       new Set(get().edges.map((e) => e.id)),
     );
-    recordDocumentTransition(before, { nodes: get().nodes, edges: get().edges }, options);
+    recordDocumentTransition(before, { nodes: get().nodes, edges: get().edges }, { origin: options?.history });
     emitCanvasSaveIntent({ kind: "immediate" });
   },
   removeEdges: (edgeIds, options) => {
@@ -567,7 +563,7 @@ export const canvasDocumentStore = createStore<CanvasState>()((set, get) => ({
       new Set(get().nodes.map((n) => n.id)),
       new Set(get().edges.map((e) => e.id)),
     );
-    recordDocumentTransition(before, { nodes: get().nodes, edges: get().edges }, options);
+    recordDocumentTransition(before, { nodes: get().nodes, edges: get().edges }, { origin: options?.history });
     emitCanvasSaveIntent({ kind: "immediate" });
   },
   minimapVisible: true,
@@ -677,7 +673,9 @@ export const canvasDocumentStore = createStore<CanvasState>()((set, get) => ({
       viewportSyncCount: get().viewportSyncCount + 1,
       // 真正切换项目时旧文档的编辑态宿主全部失效；同项目恢复保留，避免
       // 加载在途时的 evict/恢复冲掉已有过期态（时间线宿主也不得误报节点删除）
-      ...(isProjectSwitch ? clearedNodeUiState() : {}),
+      ...(isProjectSwitch
+        ? { ...clearedNodeUiState(), interaction: { mode: "idle" as const } }
+        : {}),
     });
   },
 }));
@@ -706,91 +704,22 @@ interface NormalizedDocumentPayload {
   agentModel: string | null;
 }
 
-const NODE_RUNTIME_KEYS = [
-  "selected",
-  "dragging",
-  "resizing",
-  "measured",
-  "positionAbsolute",
-  "className",
-] as const;
-const EDGE_RUNTIME_KEYS = ["selected", "style", "markerEnd", "className"] as const;
-
-function stripKeys(raw: Record<string, unknown>, keys: readonly string[]): Record<string, unknown> {
-  let copy: Record<string, unknown> | null = null;
-  for (const key of keys) {
-    if (!Object.prototype.hasOwnProperty.call(raw, key)) continue;
-    if (!copy) copy = { ...raw };
-    delete copy[key];
-  }
-  return copy ?? raw;
-}
-
-function stripNodeRuntime(raw: Record<string, unknown>): Record<string, unknown> {
-  const stripped = stripKeys(raw, NODE_RUNTIME_KEYS);
-  const data = stripped.data;
-  if (typeof data !== "object" || data === null || Array.isArray(data)) return stripped;
-  if (!Object.prototype.hasOwnProperty.call(data, "upload")) {
-    // 边界归一化同时断开与入参对象的共享（重复加载不得复用/污染调用方载荷）
-    return { ...stripped, data: { ...(data as Record<string, unknown>) } };
-  }
-  const { upload: _upload, ...cleanData } = data as Record<string, unknown>;
-  return { ...stripped, data: cleanData };
-}
-
-function stripEdgeRuntime(raw: Record<string, unknown>): Record<string, unknown> {
-  return stripKeys(raw, EDGE_RUNTIME_KEYS);
-}
-
 /**
- * 文档载荷归一化（纯函数，先校验后落位）：
- * 1. 未解决上传占位（无有效 src 的上传中/失败占位）及其连线丢弃；
- * 2. 空组清洗：保证组必有成员；
- * 3. className 与 data.upload 瞬时态剥离：渲染挂钩类随 type 由 React Flow 自动派生，
- *    上传会话状态（blob 预览 / 进度版本 / 失败上下文）不跨刷新存在；
- * 4. 组先于成员排序与节点 id 唯一断言；
- * 5. 边能力清洗：保证 target 可接受输入，避免 xyflow 找不到 Handle（error #008）。
+ * 文档载荷归一化：调用共享 `canonicalizeCanvasDocumentValue`（运行态 / 上传瞬态剥离、
+ * 空组清理、组先于成员排序、边能力清洗、顶层默认值）并断言节点 id 唯一。
  */
 function normalizeDocumentPayload(data: CanvasDocumentPayload): NormalizedDocumentPayload {
-  const viewport = data.viewport || DEFAULT_VIEWPORT;
-  const rawNodes = (data.nodes || []) as unknown as Record<string, unknown>[];
-  const rawEdges = (data.edges || []) as unknown as Record<string, unknown>[];
-  // 文档边界归一化：旧快照可能夹带运行态键（选中/测量/拖拽/上传瞬态），
-  // 一律在进 store 前剥离；文档 store 的实体恒为规范实体。
-  // 未解决上传占位只属于当前页面会话：带上传标记且无有效 src 的节点不得进入文档
-  const removedUploadIds = new Set<string>();
-  for (const raw of rawNodes) {
-    const data = raw.data as Record<string, unknown> | undefined;
-    const upload = data?.upload;
-    const src = data?.src;
-    const hasSrc = typeof src === "string" && src.length > 0;
-    if (upload !== undefined && upload !== null && !hasSrc && typeof raw.id === "string") {
-      removedUploadIds.add(raw.id);
-    }
-  }
-  const nodes = orderGroupsBeforeMembers(
-    pruneEmptyGroups(
-      rawNodes
-        .filter((raw) => !(typeof raw.id === "string" && removedUploadIds.has(raw.id)))
-        .map((raw) => stripNodeRuntime(raw) as unknown as AnyNode),
-    ),
-  );
+  // 与客户端握手 / 保存基线 / 服务端写入共用同一份共享规范归一化
+  const canonical = canonicalizeCanvasDocumentValue(data as unknown as Record<string, unknown>);
+  const nodes = canonical.nodes as AnyNode[];
   assertUniqueNodeIds(nodes);
-  const edges = pruneEdgesToCapability(
-    nodes,
-    rawEdges
-      .filter(
-        (raw) => !removedUploadIds.has(raw.source as string) && !removedUploadIds.has(raw.target as string),
-      )
-      .map((raw) => stripEdgeRuntime(raw) as unknown as AnyEdge),
-  );
   return {
     nodes,
-    edges,
-    viewport,
-    minimapVisible: data.minimapVisible !== false,
-    snapEnabled: data.snapEnabled ?? DEFAULT_SNAP_ENABLED,
-    agentModel: data.agentModel ?? null,
+    edges: canonical.edges as Edge[],
+    viewport: canonical.viewport as ViewportState,
+    minimapVisible: canonical.minimapVisible as boolean,
+    snapEnabled: canonical.snapEnabled as boolean,
+    agentModel: canonical.agentModel as string | null,
   };
 }
 

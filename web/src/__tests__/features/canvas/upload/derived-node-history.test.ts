@@ -108,7 +108,7 @@ for (const [name, create] of FACTORIES) {
       // forceHistory 压栈后立即派生：节流窗口内也必须有自己的撤销步
       useCanvasStore.getState().updateNodeVisual("source", {
         data: { label: "renamed" },
-        forceHistory: true,
+        history: { kind: "step" },
       });
       const depth = useHistoryStore.getState().undoStack.length;
 
@@ -163,7 +163,7 @@ describe("commitDerivedNodes 批量守卫", () => {
     try {
       useCanvasStore.getState().updateNodeVisual("source", {
         data: { label: "renamed" },
-        forceHistory: true,
+        history: { kind: "step" },
       });
       const depth = useHistoryStore.getState().undoStack.length;
       commitDerivedNodes("source", [image, video], store);

@@ -96,7 +96,7 @@ export function useVideoNodeActions({
         id,
         { hasAudio: value } as Partial<VideoNodeData>,
         undefined,
-        { skipHistory: true, saveIntent },
+        { history: { kind: "skip" }, saveIntent },
       );
     },
     [hasAudio, id],

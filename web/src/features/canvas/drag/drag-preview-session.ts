@@ -38,6 +38,7 @@ import {
   type SnapSessionState,
   type SnapTarget,
 } from "@/features/canvas/shared/snap-engine";
+import type { HistoryOrigin } from "@/features/canvas/stores/history-recorder";
 import type { AnyNode } from "@/features/canvas/types";
 import { DEFAULT_SNAP_ENABLED, DEFAULT_SNAP_GRID_SIZE } from "@/lib/constants";
 
@@ -65,7 +66,7 @@ export interface DragPreviewSessionDeps {
   /** 运行态选区（拖动期用于判断哪些节点需要同步预览偏移） */
   getSelectedNodeIds: () => ReadonlySet<string>;
   /** 提交入口（会话唯一的 store 写入口，规则 1.8） */
-  setNodes: (nodes: AnyNode[]) => void;
+  setNodes: (nodes: AnyNode[], origin: HistoryOrigin) => void;
   /** 提交后立即落库（拖动期不 markDirty，规则 6.2） */
   markDirtyImmediate: () => void;
   /** 当前视口缩放（屏幕空间叠层按位移 × zoom 平移，规则 5.2） */
@@ -148,6 +149,7 @@ export class DragPreviewSession {
   private pointerOffset: Point = { x: 0, y: 0 };
   private dom: DomSnapshot | null = null;
   private pendingFrame: Map<string, Point> | null = null;
+  private historyOrigin: HistoryOrigin = { kind: "coalesce" };
   private lastFrame: Map<string, Point> | null = null;
   private rafId: number | null = null;
 
@@ -155,6 +157,11 @@ export class DragPreviewSession {
 
   isActive(): boolean {
     return this.active;
+  }
+
+  /** 拖拽会话显式携带的历史来源（由拖拽发起方在 begin 后设置，提交位置帧时使用）。 */
+  setHistoryOrigin(origin: HistoryOrigin | null): void {
+    this.historyOrigin = origin ?? { kind: "coalesce" };
   }
 
   /**
@@ -294,7 +301,7 @@ export class DragPreviewSession {
 
     const { nodes: next, changed } = applyNodePositions(this.deps.getNodes(), result.positions);
     if (changed) {
-      this.deps.setNodes(next);
+      this.deps.setNodes(next, this.historyOrigin);
       // 只有真正写入位置才需要落库（规则 6.2）；无变化时不产生一次空保存
       this.deps.markDirtyImmediate();
       return;

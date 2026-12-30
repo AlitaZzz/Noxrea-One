@@ -60,7 +60,9 @@ function CanvasAgentDrawer({ open, onClose, projectId }: Props) {
     chatTitle, renameChat, sessions, loadSessions, loadHistory, deleteChat,
     pendingConfirm, respondToConfirm, lastTurnUndo,
   } = useCanvasAgentStream(activeOption?.modelCode ?? "", activeOption?.optionId ?? "", projectId);
-  const historyVersion = useHistoryStore((s) => s.version);
+  const undoTopToken = useHistoryStore(
+    (s) => s.undoStack[s.undoStack.length - 1]?.token ?? null,
+  );
   const listRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState("");
@@ -68,15 +70,17 @@ function CanvasAgentDrawer({ open, onClose, projectId }: Props) {
   const [groupSectionsForDrawer] = useState(() => createSectionGrouper());
   const sections = useMemo(() => groupSectionsForDrawer(messages), [groupSectionsForDrawer, messages]);
 
-  // 「撤销此轮」仅在最后一个回合且其历史记录仍然有效（版本号未变）时可用
+  // 「撤销此轮」仅在最后一个回合且其历史条目仍是 undo 栈顶时可用：
+  // 以 token 判定有效性，旧条目快照变换 / 清理不误伤，用户新编辑 / 撤销重做会使其失效
   const lastSectionIndex = sections.length - 1;
   const canUndoSection = useCallback(
     (index: number, turnId: string | null) =>
       index === lastSectionIndex &&
       !!turnId &&
       turnId === lastTurnUndo?.turnId &&
-      historyVersion === lastTurnUndo.version,
-    [lastSectionIndex, lastTurnUndo, historyVersion]
+      lastTurnUndo !== null &&
+      undoTopToken === lastTurnUndo.token,
+    [lastSectionIndex, lastTurnUndo, undoTopToken]
   );
 
   const handleUndoTurn = useCallback(() => {

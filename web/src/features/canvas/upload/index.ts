@@ -14,6 +14,6 @@ export {
 } from "./derived-node";
 export { pickFiles } from "./pick-files";
 export type { MediaKind, UploadAnchor, UploadHandle, UploadItem, UploadPlan, UploadSink, UploadSummary } from "./types";
-export { discardNodeUpload, retryNodeUpload, runMediaUpload } from "./upload-pipeline";
+export { discardNodeUpload, restoreUploadRuntimeAfterHistory, retryNodeUpload, runMediaUpload } from "./upload-pipeline";
 export { useNodeUpload } from "./use-node-upload";
 export { useRefUpload } from "./use-ref-upload";

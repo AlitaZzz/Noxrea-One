@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   waitForHydration: vi.fn<(projectId: string) => Promise<void>>(async () => {}),
   updateProjectRevision: vi.fn(),
   upsertProjectSummary: vi.fn(),
+  cancelTidyAnimation: vi.fn(),
 }));
 
 vi.mock("@/features/canvas/stores/canvas-store", () => ({
@@ -44,6 +45,10 @@ vi.mock("@/features/canvas/stores/history-store", () => ({
 
 vi.mock("@/features/canvas/agent/user-action-tracker", () => ({
   runSuppressed: (fn: () => void) => mocks.runSuppressed(fn),
+}));
+
+vi.mock("@/features/canvas/hooks/use-tidy-animation", () => ({
+  cancelTidyAnimation: () => mocks.cancelTidyAnimation(),
 }));
 
 vi.mock("@/features/canvas/persistence/save-manager", () => ({
@@ -125,6 +130,7 @@ describe("画布会话事件处理", () => {
   describe("handshake（初始加载：采纳快照与租约）", () => {
     it("canvas 校验 → entity 摘要 upsert → canvas 恢复，且持有租约", () => {
       expect(handleCanvasHandshake("p1", VALID_PAYLOAD)).toBe("adopted");
+      expect(mocks.cancelTidyAnimation).toHaveBeenCalledTimes(1);
 
       // entity 摘要 upsert：只写摘要字段，不写画布内容
       expect(mocks.upsertProjectSummary).toHaveBeenCalledWith(

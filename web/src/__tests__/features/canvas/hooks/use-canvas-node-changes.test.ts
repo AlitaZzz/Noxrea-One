@@ -215,6 +215,24 @@ describe("选中、尺寸与结构变更", () => {
     });
   });
 
+  it("上传预览期的尺寸回传不写入 measured，避免预览尺寸残留", () => {
+    useCanvasStore.setState({ nodes: [node("n0")] });
+    useCanvasRuntimeStore.getState().setUpload("n0", {
+      uploading: true,
+      version: 1,
+      previewSize: { width: 120, height: 118 },
+    });
+    const { result } = renderChanges();
+
+    act(() =>
+      result.current.handleNodesChange([
+        { type: "dimensions", id: "n0", dimensions: { width: 120, height: 118 } },
+      ]),
+    );
+
+    expect(useCanvasRuntimeStore.getState().measuredByNodeId.get("n0")).toBeUndefined();
+  });
+
   it("remove 等结构变更被过滤：删除只由画布业务动作提交", () => {
     useCanvasStore.setState({ nodes: [node("n0")] });
     const { result } = renderChanges();

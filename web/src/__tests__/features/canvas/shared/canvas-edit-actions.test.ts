@@ -68,8 +68,15 @@ import {
 } from "@/features/canvas/shared/canvas-edit-actions";
 import type { CanvasClipboardWriteResult } from "@/features/canvas/shared/canvas-system-clipboard";
 import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
-import { getLiveViewport, syncLiveViewport, useCanvasStore } from "@/features/canvas/stores/canvas-store";
-import { beginHistoryTransaction, commitHistoryTransaction, resetHistoryRecorderForTests, withHistoryToken } from "@/features/canvas/stores/history-recorder";
+import {
+  beginSessionHistoryBatch,
+  endSessionHistoryBatch,
+  getLiveViewport,
+  syncLiveViewport,
+  useCanvasStore,
+  withHistoryBatch,
+} from "@/features/canvas/stores/canvas-store";
+import { beginHistoryTransaction, cancelHistoryTransaction, commitHistoryTransaction, resetHistoryRecorderForTests } from "@/features/canvas/stores/history-recorder";
 import { useHistoryStore } from "@/features/canvas/stores/history-store";
 import { useSelectionStore } from "@/features/canvas/stores/selection-store";
 import {
@@ -835,8 +842,8 @@ describe("撤销/重做恢复归属快照时的节点顺序", () => {
     const group = makeNode("g1", NODE_TYPE.GROUP, 100, 100);
     const member = { ...makeNode("m1", NODE_TYPE.TEXT, 20, 40), parentId: "g1" };
     useCanvasStore.setState({ nodes: [member, group] });
-    const token = beginHistoryTransaction({ absorbAll: true });
-    useCanvasStore.getState().setNodes([group]);
+    const token = beginHistoryTransaction();
+    useCanvasStore.getState().setNodes([group], { history: { kind: "transaction", token } });
     commitHistoryTransaction(token);
 
     expect(undoAction()).toBe(true);
@@ -846,17 +853,19 @@ describe("撤销/重做恢复归属快照时的节点顺序", () => {
   });
 });
 
-describe("absorbAll 手势与并发作用域事务隔离", () => {
+describe("手势与并发作用域事务隔离", () => {
   beforeEach(() => {
     resetUndoBaseline();
   });
 
   it("手势期间的 scoped 写入归入各自条目，不从手势补丁重复回滚", () => {
-    const scoped = beginHistoryTransaction({ reserve: true, absorbSkip: true });
-    const gesture = beginHistoryTransaction({ absorbAll: true });
-    useCanvasStore.getState().updateNodeData("imgA", { label: "gesture" }, undefined, { skipHistory: true });
-    withHistoryToken(scoped, () => {
-      useCanvasStore.getState().updateNodeData("imgB", { label: "scoped" }, undefined, { skipHistory: true });
+    const scoped = beginHistoryTransaction({ reserve: true });
+    const gesture = beginHistoryTransaction();
+    useCanvasStore.getState().updateNodeData("imgA", { label: "gesture" }, undefined, {
+      history: { kind: "transaction", token: gesture },
+    });
+    useCanvasStore.getState().updateNodeData("imgB", { label: "scoped" }, undefined, {
+      history: { kind: "transaction", token: scoped },
     });
     commitHistoryTransaction(gesture);
     commitHistoryTransaction(scoped);
@@ -880,13 +889,14 @@ describe("恢复快照的悬空编辑态清理", () => {
   it("宿主随快照消失的文本编辑态被清理（文本编辑态是唯一可穿透守卫的编辑面板）", () => {
     // 时刻一：textC 尚不存在
     useCanvasStore.setState((s) => ({ nodes: s.nodes.filter((n) => n.id !== "textC") }));
-    const token = beginHistoryTransaction({ absorbAll: true });
+    const token = beginHistoryTransaction();
     // 时刻二：textC 出现并进入文本编辑态（编辑面板打开不拦截画布级撤销，
     // Ctrl+Z 路由到画布撤销——撤销后宿主随快照消失，编辑态必须一并退出）
-    useCanvasStore.setState((s) => ({
-      nodes: [...s.nodes, makeNode("textC", NODE_TYPE.TEXT, 200, 200)],
-      editingTextNodeId: "textC",
-    }));
+    useCanvasStore.getState().setNodes([
+      ...useCanvasStore.getState().nodes,
+      makeNode("textC", NODE_TYPE.TEXT, 200, 200),
+    ], { history: { kind: "transaction", token } });
+    useCanvasStore.setState({ editingTextNodeId: "textC" });
     commitHistoryTransaction(token);
     expect(canUndoNow()).toBe(true);
 
@@ -897,7 +907,7 @@ describe("恢复快照的悬空编辑态清理", () => {
   });
 
   it("宿主仍在的编辑态随撤销保留", () => {
-    useCanvasStore.getState().updateNodeData("imgA", { label: "changed-for-undo" }, undefined, { forceHistory: true });
+    useCanvasStore.getState().updateNodeData("imgA", { label: "changed-for-undo" }, undefined, { history: { kind: "step" } });
     useCanvasStore.setState({ editingTextNodeId: "textC" });
 
     expect(undoAction()).toBe(true);
@@ -912,7 +922,7 @@ describe("画布级撤销/重做统一守卫（canUndoNow）", () => {
   });
 
   it("生成中不可撤销/重做", () => {
-    useCanvasStore.getState().updateNodeData("imgA", { label: "guard-baseline" }, undefined, { forceHistory: true });
+    useCanvasStore.getState().updateNodeData("imgA", { label: "guard-baseline" }, undefined, { history: { kind: "step" } });
     expect(canUndoNow()).toBe(true);
     useCanvasStore.setState((s) => ({
       nodes: s.nodes.map((n) =>
@@ -926,7 +936,7 @@ describe("画布级撤销/重做统一守卫（canUndoNow）", () => {
   });
 
   it("媒体编辑面板打开时不可撤销/重做；文本编辑态不拦截（Ctrl+Z 路由到画布撤销）", () => {
-    useCanvasStore.getState().updateNodeData("imgA", { label: "guard-baseline" }, undefined, { forceHistory: true });
+    useCanvasStore.getState().updateNodeData("imgA", { label: "guard-baseline" }, undefined, { history: { kind: "step" } });
     useCanvasStore.setState({ annotatingNodeId: "imgA" });
     expect(canUndoNow()).toBe(false);
     expect(undoAction()).toBe(false);
@@ -953,7 +963,7 @@ describe("离散操作压栈（批量守卫 + forceHistory）", () => {
 
   it("节流窗口内的离散删除仍产生独立撤销步，两次撤销逐级回退", () => {
     // 改名（forceHistory 必定压栈）后紧接删除：删除必须有自己的撤销步
-    useCanvasStore.getState().updateNodeVisual("imgA", { data: { label: "renamed" }, forceHistory: true });
+    useCanvasStore.getState().updateNodeVisual("imgA", { data: { label: "renamed" }, history: { kind: "step" } });
     select("imgB");
     deleteSelection();
     expect(useHistoryStore.getState().undoStack.length).toBe(2);
@@ -1118,5 +1128,415 @@ describe("清空选区（画布空白点击与 Esc 共用）", () => {
     const before = useCanvasRuntimeStore.getState();
     clearSelection();
     expect(useCanvasRuntimeStore.getState()).toBe(before);
+  });
+});
+
+
+describe("记录器边界：事务归属与连续合并窗口", () => {
+  beforeEach(() => {
+    useCanvasStore.setState({
+      nodes: [
+        makeNode("a", NODE_TYPE.IMAGE, 0, 0),
+        makeNode("b", NODE_TYPE.IMAGE, 200, 0),
+      ],
+      edges: [],
+      interaction: { mode: "idle" },
+    });
+    resetHistoryRecorderForTests({
+      nodes: useCanvasStore.getState().nodes,
+      edges: useCanvasStore.getState().edges,
+    });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("连续合并条目不得吸收期间 skip 写入（撤销不回退异步结果）", () => {
+    useCanvasStore.getState().updateNodeData("a", { label: "typing1" }, undefined, {
+      history: { kind: "coalesce" },
+    });
+    useCanvasStore.getState().updateNodeData("b", { label: "async-result" }, undefined, {
+      history: { kind: "skip" },
+    });
+    useCanvasStore.getState().updateNodeData("a", { label: "typing2" }, undefined, {
+      history: { kind: "coalesce" },
+    });
+
+    const entry = useHistoryStore.getState().undoStack.at(-1);
+    expect(entry?.patch.nodes?.changes.map((change) => change.id)).toEqual(["a"]);
+    expect(undoAction()).toBe(true);
+    const nodes = useCanvasStore.getState().nodes;
+    expect((nodes.find((n) => n.id === "a")!.data as { label: string }).label).toBe("a");
+    expect((nodes.find((n) => n.id === "b")!.data as { label: string }).label).toBe("async-result");
+  });
+
+  it("同步批量与会话 scope 条目同样不吸收期间 skip 写入", () => {
+    withHistoryBatch((history) => {
+      useCanvasStore.getState().updateNodeData("a", { label: "batch1" }, undefined, { history });
+      useCanvasStore.getState().updateNodeData("b", { label: "skip-batch" }, undefined, {
+        history: { kind: "skip" },
+      });
+      useCanvasStore.getState().updateNodeData("a", { label: "batch2" }, undefined, { history });
+    });
+    const batchEntry = useHistoryStore.getState().undoStack.at(-1);
+    expect(batchEntry?.patch.nodes?.changes.map((change) => change.id)).toEqual(["a"]);
+    expect(undoAction()).toBe(true);
+    let nodes = useCanvasStore.getState().nodes;
+    expect((nodes.find((n) => n.id === "a")!.data as { label: string }).label).toBe("a");
+    expect((nodes.find((n) => n.id === "b")!.data as { label: string }).label).toBe("skip-batch");
+
+    const owner = beginSessionHistoryBatch("scope-test");
+    useCanvasStore.getState().updateNodeData("a", { label: "scope1" }, undefined, {
+      history: { kind: "scope", scope: "scope-test" },
+    });
+    useCanvasStore.getState().updateNodeData("b", { label: "skip-scope" }, undefined, {
+      history: { kind: "skip" },
+    });
+    useCanvasStore.getState().updateNodeData("a", { label: "scope2" }, undefined, {
+      history: { kind: "scope", scope: "scope-test" },
+    });
+    endSessionHistoryBatch(owner, "scope-test");
+    const scopeEntry = useHistoryStore.getState().undoStack.at(-1);
+    expect(scopeEntry?.patch.nodes?.changes.map((change) => change.id)).toEqual(["a"]);
+    expect(undoAction()).toBe(true);
+    nodes = useCanvasStore.getState().nodes;
+    expect((nodes.find((n) => n.id === "a")!.data as { label: string }).label).toBe("a");
+    expect((nodes.find((n) => n.id === "b")!.data as { label: string }).label).toBe("skip-scope");
+  });
+
+  it("已定稿条目的撤销 / 重做不得回退后续 skip 写入的异步字段", () => {
+    useCanvasStore.getState().updateNodeData("a", { label: "renamed" }, undefined, {
+      history: { kind: "step" },
+    });
+    useCanvasStore.getState().updateNodeData("a", { duration: 12, naturalWidth: 320 }, undefined, {
+      history: { kind: "skip" },
+    });
+    expect(undoAction()).toBe(true);
+    let data = useCanvasStore.getState().nodes.find((n) => n.id === "a")!.data as Record<string, unknown>;
+    expect(data.label).toBe("a");
+    expect(data.duration).toBe(12);
+    expect(data.naturalWidth).toBe(320);
+    expect(redoAction()).toBe(true);
+    data = useCanvasStore.getState().nodes.find((n) => n.id === "a")!.data as Record<string, unknown>;
+    expect(data.label).toBe("renamed");
+    expect(data.duration).toBe(12);
+    expect(data.naturalWidth).toBe(320);
+  });
+
+  it("重叠事务：后开启手势快照吸收先生成写入，撤销顺序不回退对方字段", () => {
+    const preGen = beginHistoryTransaction({ reserve: true });
+    const drag = beginHistoryTransaction({ reserve: true });
+    useCanvasStore.getState().updateNodeVisual("a", {
+      position: { x: 50, y: 0 },
+      history: { kind: "transaction", token: drag },
+    });
+    useCanvasStore.getState().updateNodeData("a", { label: "gen" }, undefined, {
+      history: { kind: "transaction", token: preGen },
+    });
+    commitHistoryTransaction(drag);
+    commitHistoryTransaction(preGen);
+
+    expect(undoAction()).toBe(true);
+    let node = useCanvasStore.getState().nodes.find((item) => item.id === "a")!;
+    expect(node.position).toEqual({ x: 0, y: 0 });
+    expect((node.data as { label: string }).label).toBe("gen");
+
+    expect(undoAction()).toBe(true);
+    node = useCanvasStore.getState().nodes.find((item) => item.id === "a")!;
+    expect((node.data as { label: string }).label).toBe("a");
+
+    expect(redoAction()).toBe(true);
+    node = useCanvasStore.getState().nodes.find((item) => item.id === "a")!;
+    expect((node.data as { label: string }).label).toBe("gen");
+    expect(node.position).toEqual({ x: 0, y: 0 });
+
+    expect(redoAction()).toBe(true);
+    node = useCanvasStore.getState().nodes.find((item) => item.id === "a")!;
+    expect((node.data as { label: string }).label).toBe("gen");
+    expect(node.position).toEqual({ x: 50, y: 0 });
+  });
+
+  it("事务写入与重叠的合并条目：后续合并写入保留事务字段（不退回旧 owned 快照）", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.now() + 60_000);
+    const token = beginHistoryTransaction({ reserve: true });
+    useCanvasStore.getState().updateNodeData("a", { label: "b" });
+    useCanvasStore.getState().updateNodeVisual("a", {
+      position: { x: 50, y: 0 },
+      history: { kind: "transaction", token },
+    });
+    // 同一合并窗口内的第二次写入：owned 累积器必须已包含事务写入的位置
+    useCanvasStore.getState().updateNodeData("a", { label: "c" });
+    commitHistoryTransaction(token);
+
+    expect(undoAction()).toBe(true);
+    let node = useCanvasStore.getState().nodes.find((item) => item.id === "a")!;
+    expect((node.data as { label?: string }).label).toBe("a");
+    expect(node.position).toEqual({ x: 50, y: 0 });
+
+    expect(undoAction()).toBe(true);
+    node = useCanvasStore.getState().nodes.find((item) => item.id === "a")!;
+    expect(node.position).toEqual({ x: 0, y: 0 });
+
+    expect(redoAction()).toBe(true);
+    expect(redoAction()).toBe(true);
+    node = useCanvasStore.getState().nodes.find((item) => item.id === "a")!;
+    expect((node.data as { label?: string }).label).toBe("c");
+    expect(node.position).toEqual({ x: 50, y: 0 });
+  });
+
+  it("会话 scope 条目撤销后再次写入生成新撤销步，不改写 redo 条目", () => {
+    const owner = beginSessionHistoryBatch("scope-undo");
+    try {
+      useCanvasStore.getState().updateNodeData("a", { label: "one" }, undefined, {
+        history: { kind: "scope", scope: "scope-undo" },
+      });
+      expect(undoAction()).toBe(true);
+      useCanvasStore.getState().updateNodeData("a", { label: "two" }, undefined, {
+        history: { kind: "scope", scope: "scope-undo" },
+      });
+      expect(useHistoryStore.getState().undoStack).toHaveLength(1);
+      expect(useHistoryStore.getState().redoStack).toHaveLength(0);
+
+      expect(undoAction()).toBe(true);
+      expect((useCanvasStore.getState().nodes.find((n) => n.id === "a")!.data as { label: string }).label).toBe("a");
+      expect(redoAction()).toBe(true);
+      expect((useCanvasStore.getState().nodes.find((n) => n.id === "a")!.data as { label: string }).label).toBe("two");
+    } finally {
+      endSessionHistoryBatch(owner, "scope-undo");
+    }
+  });
+
+  it("会话 scope 条目撤销后插入其它编辑：再次 scope 写入基于当前文档建步，不吸收并发编辑", () => {
+    const owner = beginSessionHistoryBatch("scope-undo-2");
+    try {
+      useCanvasStore.getState().updateNodeData("a", { label: "one" }, undefined, {
+        history: { kind: "scope", scope: "scope-undo-2" },
+      });
+      expect(undoAction()).toBe(true);
+      useCanvasStore.getState().updateNodeVisual("a", {
+        position: { x: 50, y: 0 },
+        history: { kind: "step" },
+      });
+      useCanvasStore.getState().updateNodeData("a", { label: "two" }, undefined, {
+        history: { kind: "scope", scope: "scope-undo-2" },
+      });
+
+      expect(undoAction()).toBe(true);
+      let node = useCanvasStore.getState().nodes.find((n) => n.id === "a")!;
+      expect(node.position).toEqual({ x: 50, y: 0 });
+      expect((node.data as { label: string }).label).toBe("a");
+      expect(undoAction()).toBe(true);
+      node = useCanvasStore.getState().nodes.find((n) => n.id === "a")!;
+      expect(node.position).toEqual({ x: 0, y: 0 });
+    } finally {
+      endSessionHistoryBatch(owner, "scope-undo-2");
+    }
+  });
+
+  it("已取消事务的迟到写入按 skip 同步快照，不静默丢失", () => {
+    const token = beginHistoryTransaction({ reserve: true });
+    useCanvasStore.getState().updateNodeVisual("a", {
+      position: { x: 50, y: 0 },
+      data: { label: "user" },
+      history: { kind: "step" },
+    });
+    cancelHistoryTransaction(token, { force: true });
+    // 事务已取消后仍携带旧 token 的迟到写入：必须同步进既有历史快照
+    useCanvasStore.getState().updateNodeData("a", { label: "late" }, undefined, {
+      history: { kind: "transaction", token },
+    });
+
+    expect(undoAction()).toBe(true);
+    const node = useCanvasStore.getState().nodes.find((item) => item.id === "a")!;
+    expect(node.position).toEqual({ x: 0, y: 0 });
+    expect((node.data as { label?: string }).label).toBe("late");
+  });
+
+  it("事务删除节点折叠并发用户编辑：撤销删除恢复编辑结果，不丢字段", () => {
+    const token = beginHistoryTransaction({ reserve: true });
+    useCanvasStore.getState().updateNodeData("a", { label: "user-edit" }, undefined, {
+      history: { kind: "step" },
+    });
+    useCanvasStore.getState().removeNodes(["a"], { history: { kind: "transaction", token } });
+    commitHistoryTransaction(token);
+
+    expect(useCanvasStore.getState().nodes.some((node) => node.id === "a")).toBe(false);
+    expect(useHistoryStore.getState().undoStack).toHaveLength(1);
+    expect(undoAction()).toBe(true);
+    const restored = useCanvasStore.getState().nodes.find((node) => node.id === "a")!;
+    expect((restored.data as { label: string }).label).toBe("user-edit");
+    expect(redoAction()).toBe(true);
+    expect(useCanvasStore.getState().nodes.some((node) => node.id === "a")).toBe(false);
+  });
+
+  it("活动事务期间其他来源新建的节点不归事务所有，撤销事务不删除它", () => {
+    const token = beginHistoryTransaction({ reserve: true });
+    useCanvasStore.getState().addNodes([makeNode("c", NODE_TYPE.IMAGE, 200, 0)], {
+      history: { kind: "step" },
+    });
+    useCanvasStore.getState().updateNodeVisual("c", {
+      position: { x: 260, y: 40 },
+      history: { kind: "transaction", token },
+    });
+    useCanvasStore.getState().updateNodeVisual("a", {
+      position: { x: 10, y: 0 },
+      history: { kind: "transaction", token },
+    });
+    commitHistoryTransaction(token);
+
+    const txEntry = useHistoryStore.getState().undoStack.find((entry) => entry.token === token);
+    expect(txEntry?.patch.nodes?.changes.map((change) => change.id)).toEqual(["a"]);
+
+    // 撤销创建：节点移除；再撤销事务：不得复活节点
+    expect(undoAction()).toBe(true);
+    expect(useCanvasStore.getState().nodes.some((node) => node.id === "c")).toBe(false);
+    expect(undoAction()).toBe(true);
+    expect(useCanvasStore.getState().nodes.some((node) => node.id === "c")).toBe(false);
+    expect(useCanvasStore.getState().nodes.find((node) => node.id === "a")?.position).toEqual({ x: 0, y: 0 });
+    expect(redoAction()).toBe(true);
+    expect(redoAction()).toBe(true);
+    const restored = useCanvasStore.getState().nodes.find((node) => node.id === "c");
+    expect(restored?.position).toEqual({ x: 260, y: 40 });
+  });
+
+  it("手势期间会话 scope 写入：scope 条目快照随手势后续位置同步", () => {
+    const drag = beginHistoryTransaction({ reserve: true });
+    useCanvasStore.getState().updateNodeVisual("a", {
+      position: { x: 50, y: 0 },
+      history: { kind: "transaction", token: drag },
+    });
+    const owner = beginSessionHistoryBatch("overlap-scope");
+    useCanvasStore.getState().updateNodeData("a", { label: "scope" }, undefined, {
+      history: { kind: "scope", scope: "overlap-scope" },
+    });
+    endSessionHistoryBatch(owner, "overlap-scope");
+    useCanvasStore.getState().updateNodeVisual("a", {
+      position: { x: 100, y: 0 },
+      history: { kind: "transaction", token: drag },
+    });
+    commitHistoryTransaction(drag);
+
+    expect(undoAction()).toBe(true);
+    let node = useCanvasStore.getState().nodes.find((item) => item.id === "a")!;
+    expect((node.data as { label: string }).label).toBe("a");
+    expect(node.position).toEqual({ x: 100, y: 0 });
+
+    expect(undoAction()).toBe(true);
+    node = useCanvasStore.getState().nodes.find((item) => item.id === "a")!;
+    expect(node.position).toEqual({ x: 0, y: 0 });
+
+    expect(redoAction()).toBe(true);
+    expect(redoAction()).toBe(true);
+    node = useCanvasStore.getState().nodes.find((item) => item.id === "a")!;
+    expect((node.data as { label: string }).label).toBe("scope");
+    expect(node.position).toEqual({ x: 100, y: 0 });
+  });
+
+  it("无关的 skip 写入不得被事务吸收", () => {
+    const token = beginHistoryTransaction({ reserve: true });
+    useCanvasStore.getState().updateNodeData("a", { label: "gen" }, undefined, {
+      history: { kind: "transaction", token },
+    });
+    // 显式 skip 写入（如后台纠偏 / 探针回填）永不进入任何事务条目
+    useCanvasStore.getState().updateNodeData("b", { label: "unrelated" }, undefined, { history: { kind: "skip" } });
+    commitHistoryTransaction(token);
+
+    expect(useHistoryStore.getState().undoStack).toHaveLength(1);
+    expect(undoAction()).toBe(true);
+    const nodes = useCanvasStore.getState().nodes;
+    expect((nodes.find((n) => n.id === "a")!.data as { label: string }).label).toBe("a");
+    expect((nodes.find((n) => n.id === "b")!.data as { label: string }).label).toBe("unrelated");
+  });
+
+  it("事务条目只含自身字段变化，不吸收并发用户编辑（撤销/重做顺序正确）", () => {
+    const token = beginHistoryTransaction({ reserve: true });
+    useCanvasStore.getState().updateNodeData("a", { label: "gen" }, undefined, {
+      history: { kind: "transaction", token },
+    });
+    // 用户并发步骤：修改同一节点的另一字段
+    useCanvasStore.getState().updateNodeVisual("a", {
+      position: { x: 50, y: 60 },
+      history: { kind: "step" },
+    });
+    commitHistoryTransaction(token);
+
+    const transactionEntry = useHistoryStore.getState().undoStack.find((item) => item.token === token);
+    const change = transactionEntry?.patch.nodes?.changes.find((item) => item.id === "a");
+    expect(change?.before).toBeDefined();
+    expect(change?.after).toBeDefined();
+    expect((change!.after!.data as { label?: string }).label).toBe("gen");
+    expect(change!.after!.position).toEqual({ x: 0, y: 0 });
+
+    // 撤销用户步骤：保留事务写入的 label，仅位置回到事务后的状态
+    expect(undoAction()).toBe(true);
+    let node = useCanvasStore.getState().nodes.find((item) => item.id === "a")!;
+    expect((node.data as { label?: string }).label).toBe("gen");
+    expect(node.position).toEqual({ x: 0, y: 0 });
+
+    // 撤销事务：回到基线
+    expect(undoAction()).toBe(true);
+    node = useCanvasStore.getState().nodes.find((item) => item.id === "a")!;
+    expect((node.data as { label?: string }).label).toBe("a");
+
+    // 重做事务：只恢复事务自身字段，不提前复活用户位置编辑
+    expect(redoAction()).toBe(true);
+    node = useCanvasStore.getState().nodes.find((item) => item.id === "a")!;
+    expect((node.data as { label?: string }).label).toBe("gen");
+    expect(node.position).toEqual({ x: 0, y: 0 });
+
+    // 重做用户步骤：位置编辑回到 50/60，事务 label 保留
+    expect(redoAction()).toBe(true);
+    node = useCanvasStore.getState().nodes.find((item) => item.id === "a")!;
+    expect((node.data as { label?: string }).label).toBe("gen");
+    expect(node.position).toEqual({ x: 50, y: 60 });
+  });
+
+  it("事务提交不携带并发新增节点造成的顺序补丁", () => {
+    const token = beginHistoryTransaction({ reserve: true });
+    useCanvasStore.getState().updateNodeData("a", { label: "gen" }, undefined, {
+      history: { kind: "transaction", token },
+    });
+    // 并发用户步骤新增节点（不属于本事务）
+    useCanvasStore.getState().addNodes([makeNode("c", NODE_TYPE.IMAGE, 400, 0)], {
+      history: { kind: "step" },
+    });
+    commitHistoryTransaction(token);
+
+    const entry = useHistoryStore.getState().undoStack.find((item) => item.token === token);
+    expect(entry).toBeDefined();
+    expect(entry?.patch.nodes?.changes.map((change) => change.id)).toEqual(["a"]);
+    expect(entry?.patch.nodes?.beforeOrder).toBeUndefined();
+    expect(entry?.patch.nodes?.afterOrder).toBeUndefined();
+  });
+
+  it("同步批量关闭连续合并窗口：批后写入不并入批前条目", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.now() + 60_000);
+
+    useCanvasStore.getState().updateNodeData("a", { label: "a1" });
+    withHistoryBatch((history) => {
+      useCanvasStore.getState().updateNodeData("b", { label: "b1" }, undefined, { history });
+    });
+    useCanvasStore.getState().updateNodeData("a", { label: "a2" });
+
+    expect(useHistoryStore.getState().undoStack).toHaveLength(3);
+    expect(undoAction()).toBe(true);
+    expect((useCanvasStore.getState().nodes.find((n) => n.id === "a")!.data as { label: string }).label).toBe("a1");
+    expect(undoAction()).toBe(true);
+    expect((useCanvasStore.getState().nodes.find((n) => n.id === "b")!.data as { label: string }).label).toBe("b");
+    expect(undoAction()).toBe(true);
+    expect((useCanvasStore.getState().nodes.find((n) => n.id === "a")!.data as { label: string }).label).toBe("a");
+  });
+
+  it("拖拽 / 框选 / 连线手势期间禁止撤销重做（避免中途改写历史基线）", () => {
+    useCanvasStore.getState().updateNodeData("a", { label: "changed" }, undefined, { history: { kind: "step" } });
+    useCanvasStore.getState().dispatchInteraction({ type: "node-drag-start" });
+    expect(canUndoNow()).toBe(false);
+    expect(undoAction()).toBe(false);
+    useCanvasStore.getState().dispatchInteraction({ type: "node-drag-stop" });
+    expect(canUndoNow()).toBe(true);
+    expect(undoAction()).toBe(true);
   });
 });

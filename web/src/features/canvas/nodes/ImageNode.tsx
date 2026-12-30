@@ -172,7 +172,7 @@ function ImageNode({ id, data }: NodeProps<ImageNodeType>) {
     const d = node?.data as ImageNodeData | undefined;
     const { width, height } = computeNodeSize(d?.naturalWidth || 1024, d?.naturalHeight || 1024);
     store.updateNodeData(id, { src: ref, pendingNaturalSize: { width, height } }, { width, height }, {
-      skipHistory: true,
+      history: { kind: "skip" },
       saveIntent: "immediate",
     });
     setExpanded(false);
@@ -192,7 +192,7 @@ function ImageNode({ id, data }: NodeProps<ImageNodeType>) {
     const st = node.style as { width?: number; height?: number } | undefined;
     if (!st || st.width !== pending.width || st.height !== pending.height) {
       useCanvasStore.getState().updateNodeData(id, { pendingNaturalSize: undefined }, undefined, {
-        skipHistory: true,
+        history: { kind: "skip" },
         saveIntent: "immediate",
       });
       return;
@@ -202,7 +202,7 @@ function ImageNode({ id, data }: NodeProps<ImageNodeType>) {
       id,
       { naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight, pendingNaturalSize: undefined },
       { width, height },
-      { skipHistory: true, saveIntent: "immediate" },
+      { history: { kind: "skip" }, saveIntent: "immediate" },
     );
   }, [id, src]);
 

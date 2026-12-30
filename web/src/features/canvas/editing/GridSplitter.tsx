@@ -71,7 +71,7 @@ export function useGridSplit(sourceId: string, src: string | undefined) {
       } finally {
         useCanvasStore
           .getState()
-          .updateNodeData(sourceId, { taskBinding: undefined }, undefined, { skipHistory: true });
+          .updateNodeData(sourceId, { taskBinding: undefined }, undefined, { history: { kind: "skip" } });
       }
     },
     [sourceId, src, t, notification],

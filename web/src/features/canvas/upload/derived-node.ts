@@ -19,6 +19,7 @@ import { getNodeDefaultSize } from "@/features/canvas/registry/node-registry";
 import { toAbsoluteNodes } from "@/features/canvas/shared/group-bounds";
 import type { HistoryPushOptions } from "@/features/canvas/stores/canvas-store";
 import { withHistoryBatch } from "@/features/canvas/stores/canvas-store";
+import type { HistoryOrigin } from "@/features/canvas/stores/history-recorder";
 import type { AnyEdge, AnyNode, ImageNode, TextNode, VideoNode } from "@/features/canvas/types";
 import { NODE_TYPE } from "@/lib/constants";
 import i18n from "@/lib/i18n/config";
@@ -45,9 +46,10 @@ function applyDerivedWrite(
   sourceId: string,
   nodes: AnyNode[],
   storeApi: CanvasStoreApi,
+  history: HistoryOrigin,
 ): void {
-  storeApi.addNodes(nodes);
-  storeApi.addEdges(nodes.map((node) => createEdge(sourceId, node.id)));
+  storeApi.addNodes(nodes, { history });
+  storeApi.addEdges(nodes.map((node) => createEdge(sourceId, node.id)), { history });
 }
 
 /**
@@ -60,7 +62,7 @@ export function commitDerivedNodes(
   nodes: AnyNode[],
   storeApi: CanvasStoreApi,
 ): void {
-  withHistoryBatch(() => applyDerivedWrite(sourceId, nodes, storeApi));
+  withHistoryBatch((history) => applyDerivedWrite(sourceId, nodes, storeApi, history));
 }
 
 /**

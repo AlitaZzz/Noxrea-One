@@ -39,6 +39,7 @@ function node(id: string, overrides: Record<string, unknown> = {}): AnyNode {
 function dragSession(active = false): DragPreviewSession {
   return {
     isActive: () => active,
+    getHistoryOrigin: () => null,
     preview: vi.fn(),
     commit: vi.fn(),
   } as unknown as DragPreviewSession;
