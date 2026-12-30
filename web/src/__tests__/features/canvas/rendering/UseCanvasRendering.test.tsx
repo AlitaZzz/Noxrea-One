@@ -348,6 +348,45 @@ describe("useCanvasRendering 渐进升级", () => {
     });
   });
 
+  it("低缩放 preview 节点：pointerdown 不强制 full，click 后才登记最近交互并升级", () => {
+    const rf = {
+      getState: () => ({ transform: [0, 0, 0.2] as [number, number, number], width: 1000, height: 800 }),
+      subscribe: () => () => {},
+    };
+    useCanvasStore.setState({
+      nodes: [{ ...timelineNode("p1"), position: { x: 100, y: 100 } }],
+      edges: [],
+    });
+    const { unmount } = renderHook(() =>
+      useCanvasRendering(rf, { isActive: () => false }),
+    );
+    expect(getNodeRenderLevel("p1")).toBe("preview");
+
+    const el = document.createElement("div");
+    el.className = "react-flow__node";
+    el.dataset.id = "p1";
+    document.body.appendChild(el);
+
+    // pointerdown 只记录按下，不改变内容层级：否则 preview → full 的 DOM 切换
+    // 会发生在 mousedown 与 mouseup 之间，浏览器不再派发 click。
+    act(() => {
+      el.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    });
+    expect(useCanvasRuntimeStore.getState().forcedFullReasons.has("p1")).toBe(false);
+    expect(getNodeRenderLevel("p1")).toBe("preview");
+
+    act(() => {
+      el.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(useCanvasRuntimeStore.getState().forcedFullReasons.get("p1")?.has("recent-interaction")).toBe(true);
+    expect(getNodeRenderLevel("p1")).toBe("full");
+
+    el.remove();
+    act(() => {
+      unmount();
+    });
+  });
+
   it("强制集变化同步落 full（选中 shell 节点不等 rAF）", () => {
     const rf = {
       getState: () => ({ transform: [0, 0, 1] as [number, number, number], width: 1000, height: 800 }),

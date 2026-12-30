@@ -663,8 +663,15 @@ export function useCanvasRendering(
       if (nextId) runtime.setForcedFullReason(nextId, "video-hover", true);
     };
     const nodeIdFromEvent = (event: Event): string | null => {
-      const target = event.target instanceof Element ? event.target.closest(".react-flow__node[data-id]") : null;
-      return target?.getAttribute("data-id") ?? null;
+      // click 在 React 完成选中后会同步触发 preview/shell → full 内容切换，
+      // 旧 target 可能已从 DOM 脱离；composedPath 保留派发时的原始路径，
+      // 仍能定位到 React Flow 节点 wrapper。
+      for (const entry of event.composedPath()) {
+        if (entry instanceof Element && entry.matches(".react-flow__node[data-id]")) {
+          return entry.getAttribute("data-id");
+        }
+      }
+      return null;
     };
     const handlePointerMove = (event: PointerEvent) => {
       const nodeId = nodeIdFromEvent(event);
@@ -680,7 +687,10 @@ export function useCanvasRendering(
       if (event.relatedTarget === null) setHoverNode(null);
     };
     const clearHoverOnBlur = () => setHoverNode(null);
-    const handlePointerDown = (event: PointerEvent) => {
+    // 最近交互目标只能在 click 完成后登记。若在 pointerdown 就强制 full，
+    // preview/shell 节点会在 pointerdown → click 之间替换内容 DOM，浏览器
+    // 因 mousedown / mouseup 目标不一致而不再派发 click，节点点击无法选中。
+    const handleRecentInteraction = (event: MouseEvent) => {
       const nodeId = nodeIdFromEvent(event);
       if (!nodeId) return;
       const runtime = useCanvasRuntimeStore.getState();
@@ -701,7 +711,8 @@ export function useCanvasRendering(
     if (typeof document !== "undefined") {
       document.addEventListener("pointermove", handlePointerMove, true);
       document.addEventListener("pointerout", handlePointerOut, true);
-      document.addEventListener("pointerdown", handlePointerDown, true);
+      // 冒泡阶段注册：确保 React 的节点 click 选中处理已先执行。
+      document.addEventListener("click", handleRecentInteraction);
     }
     if (typeof window !== "undefined") {
       window.addEventListener("blur", clearHoverOnBlur);
@@ -834,7 +845,7 @@ export function useCanvasRendering(
       if (typeof document !== "undefined") {
         document.removeEventListener("pointermove", handlePointerMove, true);
         document.removeEventListener("pointerout", handlePointerOut, true);
-        document.removeEventListener("pointerdown", handlePointerDown, true);
+        document.removeEventListener("click", handleRecentInteraction);
       }
       if (typeof window !== "undefined") {
         window.removeEventListener("blur", clearHoverOnBlur);
