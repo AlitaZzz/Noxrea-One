@@ -11,6 +11,7 @@ import { useTranslation } from "react-i18next";
 import {
   AssetsIcon,
   ExpandOutlined,
+  HideConnectionsIcon,
   MagnetIcon,
   MapPinIcon,
   PanelIcon,
@@ -31,6 +32,10 @@ import { Toggle } from "@/components/ui/toggle";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useCanvasPorts } from "@/features/canvas/root/CanvasPortsContext";
 import { useCanvasShell } from "@/features/canvas/root/CanvasShellContext";
+import {
+  setConnectionsHidden,
+  useHideConnections,
+} from "@/features/canvas/shared/connection-visibility";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { MAX_ZOOM, MIN_ZOOM } from "@/lib/constants";
 
@@ -94,6 +99,29 @@ export function SnapToggleControl() {
         </Toggle>
       </TooltipTrigger>
       <TooltipContent>{snapEnabled ? t("canvas.snap.on") : t("canvas.snap.off")}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+export function HideConnectionsToggleControl() {
+  const { t } = useTranslation();
+  const hideConnections = useHideConnections();
+  const label = hideConnections ? t("canvas.connections.showAll") : t("canvas.connections.hide");
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Toggle
+          size="sm"
+          variant="default"
+          className="size-8 p-0"
+          pressed={hideConnections}
+          aria-label={label}
+          onPressedChange={setConnectionsHidden}
+        >
+          <HideConnectionsIcon />
+        </Toggle>
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
     </Tooltip>
   );
 }

@@ -17,8 +17,9 @@ import {
   useStore,
   useStoreApi,
 } from "@xyflow/react";
-import { type CSSProperties, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, memo, type MouseEvent as ReactMouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useShallow } from "zustand/react/shallow";
 
 import { useThemeMode } from "@/components/ui/theme-mode";
 import { useAppFeedback } from "@/components/ui/use-app-feedback";
@@ -53,10 +54,20 @@ import {
   selectCanvasToolbarMode,
 } from "@/features/canvas/shared/canvas-derived";
 import { selectMediaEditorNodeId } from "@/features/canvas/shared/canvas-edit-actions";
+import {
+  filterVisibleConnections,
+  useHideConnections,
+} from "@/features/canvas/shared/connection-visibility";
 import { projectFlowEdges, projectFlowNodes } from "@/features/canvas/shared/flow-projection";
 import { collectSelectionLayoutUnits } from "@/features/canvas/shared/selection-layout";
 import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
-import { findFreePosition, getCanvasProjectId, markDirtyImmediate, useCanvasStore } from "@/features/canvas/stores/canvas-store";
+import {
+  findFreePosition,
+  getCanvasProjectId,
+  markDirtyImmediate,
+  NODE_UI_STATE_KEYS,
+  useCanvasStore,
+} from "@/features/canvas/stores/canvas-store";
 import type { AnyNode } from "@/features/canvas/types";
 import {
   GROUP_NODE_PADDING,
@@ -166,9 +177,43 @@ function CanvasSurface({ slots }: CanvasSurfaceProps) {
       }),
   );
   const projectedEdges = useCanvasRendering(rfStore, resizeSession);
+  // 连线显隐（specs/canvas/canvas-connection-visibility.md）：隐藏模式采用聚焦揭示，
+  // 同一份可见集合驱动 React Flow 渲染与命中；关闭时原样透传投影结果。
+  const hideConnections = useHideConnections();
+  const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
+  const [prevHideConnections, setPrevHideConnections] = useState(hideConnections);
+  if (prevHideConnections !== hideConnections) {
+    setPrevHideConnections(hideConnections);
+    if (!hideConnections) setHoveredNodeId(null);
+  }
+  const validHoveredNodeId =
+    hoveredNodeId && nodes.some((node) => node.id === hoveredNodeId) ? hoveredNodeId : null;
+  if (hoveredNodeId !== null && validHoveredNodeId === null) {
+    setHoveredNodeId(null);
+  }
+  const activeEditingNodeIds = useCanvasStore(
+    useShallow((s) =>
+      NODE_UI_STATE_KEYS.map((key) => s[key]).filter((id): id is string => id !== null),
+    ),
+  );
+  const focusedNodeIds = useMemo(() => {
+    const ids = new Set<string>(selectedNodeIds);
+    if (validHoveredNodeId) ids.add(validHoveredNodeId);
+    for (const id of activeEditingNodeIds) ids.add(id);
+    return ids;
+  }, [selectedNodeIds, validHoveredNodeId, activeEditingNodeIds]);
+  const visibleProjectedEdges = useMemo(
+    () =>
+      filterVisibleConnections(projectedEdges, {
+        hideConnections,
+        focusedNodeIds,
+        selectedEdgeIds,
+      }),
+    [projectedEdges, hideConnections, focusedNodeIds, selectedEdgeIds],
+  );
   const renderedEdges = useMemo(
-    () => projectFlowEdges(projectedEdges, selectedEdgeIds),
-    [projectedEdges, selectedEdgeIds],
+    () => projectFlowEdges(visibleProjectedEdges, selectedEdgeIds),
+    [visibleProjectedEdges, selectedEdgeIds],
   );
   // React Flow store 的 nodes：受控同步（StoreUpdater 的 passive effect）完成后才
   // 变化，是「渲染层已采用新位置」的唯一信号；拖动帧只更新 internals，不会触发。
@@ -311,6 +356,17 @@ function CanvasSurface({ slots }: CanvasSurfaceProps) {
     resetTransientPanels,
   });
 
+  const handleNodeMouseEnterWithHover = useCallback(
+    (event: ReactMouseEvent, node: AnyNode) => {
+      handleNodeMouseEnter(event, node);
+      if (hideConnections) setHoveredNodeId(node.id);
+    },
+    [handleNodeMouseEnter, hideConnections],
+  );
+  const handleNodeMouseLeave = useCallback((_event: ReactMouseEvent, node: AnyNode) => {
+    setHoveredNodeId((current) => (current === node.id ? null : current));
+  }, []);
+
   // ---- Change handlers ----
 
   const { handleNodesChange } = useCanvasNodeChanges({ dragSession, resizeSession });
@@ -423,7 +479,8 @@ function CanvasSurface({ slots }: CanvasSurfaceProps) {
         onNodeDragStop={handleNodeDragStop}
         onPaneClick={handlePaneClick}
         onNodeClick={handleNodeClick}
-        onNodeMouseEnter={handleNodeMouseEnter}
+        onNodeMouseEnter={handleNodeMouseEnterWithHover}
+        onNodeMouseLeave={handleNodeMouseLeave}
         onPaneContextMenu={handlePaneContextMenu}
         onNodeContextMenu={handleNodeContextMenu}
         defaultViewport={defaultViewport}

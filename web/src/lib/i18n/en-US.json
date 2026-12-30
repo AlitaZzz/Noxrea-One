@@ -131,6 +131,10 @@
       "show": "Show Minimap",
       "hide": "Hide Minimap"
     },
+    "connections": {
+      "hide": "Hide connections",
+      "showAll": "Show all connections"
+    },
     "snap": {
       "on": "Snap on",
       "off": "Snap off"

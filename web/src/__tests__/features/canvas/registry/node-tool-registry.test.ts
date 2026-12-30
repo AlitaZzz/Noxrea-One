@@ -190,7 +190,14 @@ describe("tool registry resolution", () => {
     const ids = resolveSurface("canvas-controls", context("canvas-controls")).map(
       (tool) => tool.command.id,
     );
-    expect(ids).toEqual(["panel-toggle", "minimap-toggle", "snap-toggle", "assets-button", "zoom-controls"]);
+    expect(ids).toEqual([
+      "panel-toggle",
+      "minimap-toggle",
+      "snap-toggle",
+      "hide-connections-toggle",
+      "assets-button",
+      "zoom-controls",
+    ]);
   });
 });
 
@@ -209,6 +216,7 @@ describe("tool persistence", () => {
     expect(controlIds).toEqual([
       "minimap-toggle",
       "snap-toggle",
+      "hide-connections-toggle",
       "assets-button",
       "zoom-controls",
       "panel-toggle",
@@ -238,11 +246,18 @@ describe("tool persistence", () => {
       version: 99,
       surfaces: { "node-toolbar": { order: ["x"], hidden: ["x"], shown: [] } },
     });
-    expect(resolveSurface("canvas-controls", context("canvas-controls"))).toHaveLength(5);
+    expect(resolveSurface("canvas-controls", context("canvas-controls"))).toHaveLength(6);
     setSurfaceOrder("canvas-controls", ["ghost"]);
     expect(
       resolveSurface("canvas-controls", context("canvas-controls")).map((t) => t.command.id),
-    ).toEqual(["panel-toggle", "minimap-toggle", "snap-toggle", "assets-button", "zoom-controls"]);
+    ).toEqual([
+      "panel-toggle",
+      "minimap-toggle",
+      "snap-toggle",
+      "hide-connections-toggle",
+      "assets-button",
+      "zoom-controls",
+    ]);
     setPlacementHidden("canvas-controls", "canvas-controls:ghost", true);
     expect(localStorage.getItem(TOOL_PREFS_STORAGE_KEY) ?? "").not.toContain("ghost");
   });

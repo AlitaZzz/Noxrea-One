@@ -144,6 +144,7 @@ export * from './icons/canvas/GridLayoutIcon';
 export * from './icons/canvas/GridSplitIcon';
 export * from './icons/canvas/GroupGridIcon';
 export * from './icons/canvas/GroupIcon';
+export * from './icons/canvas/HideConnectionsIcon';
 export * from './icons/canvas/HorizontalLayoutIcon';
 export * from './icons/canvas/ImageAnnotationIcon';
 export * from './icons/canvas/ImageToPromptIcon';

@@ -13,6 +13,7 @@
 - [canvas-batch-connect-drag.md](canvas/canvas-batch-connect-drag.md)：画布批量连线拖拽会话（Batch Connect Drag）
 - [canvas-character-four-view-preset.md](canvas/canvas-character-four-view-preset.md)：画布角色四视图提示词预设
 - [canvas-clipboard.md](canvas/canvas-clipboard.md)：画布系统剪贴板格式与粘贴链路
+- [canvas-connection-visibility.md](canvas/canvas-connection-visibility.md)：画布连线显隐（Canvas Connection Visibility）
 - [canvas-dot-grid.md](canvas/canvas-dot-grid.md)：画布点阵与底色（Canvas Dot Grid）
 - [canvas-drag-preview-session.md](canvas/canvas-drag-preview-session.md)：画布拖动预览会话（Drag Preview Session）
 - [canvas-editing-panel-pointer-sessions.md](canvas/canvas-editing-panel-pointer-sessions.md)：画布编辑面板的 window 指针会话（Editing Panel Pointer Sessions）
