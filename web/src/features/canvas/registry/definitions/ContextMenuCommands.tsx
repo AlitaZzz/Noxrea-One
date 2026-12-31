@@ -1,6 +1,7 @@
 /** 右键菜单命令与 placement（specs/canvas/canvas-node-tool-registry.md 2.5）。 */
 import {
   AppstoreOutlined,
+  CustomizeToolbarIcon,
   ExpandOutlined,
   RedoOutlined,
   SelectOutlined,
@@ -82,7 +83,7 @@ export const CONTEXT_MENU_COMMANDS: readonly CanvasCommandDefinition[] = [
   {
     id: "customize-toolbar",
     labelKey: "canvas.toolbar.customize",
-    icon: () => <AppstoreOutlined />,
+    icon: () => <CustomizeToolbarIcon />,
     applicable: (ctx) => ctx.surface === "context-menu" && ctx.menuKind === "canvas",
     run: () => openToolbarCustomizer(),
   },

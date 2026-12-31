@@ -136,6 +136,7 @@ export * from './icons/canvas/CharacterThreeViewIcon';
 export * from './icons/canvas/ClipCutLeftIcon';
 export * from './icons/canvas/ClipCutRightIcon';
 export * from './icons/canvas/ClipTrimIcon';
+export * from './icons/canvas/CustomizeToolbarIcon';
 export * from './icons/canvas/Forward3sIcon';
 export * from './icons/canvas/Grid4Icon';
 export * from './icons/canvas/Grid8Icon';

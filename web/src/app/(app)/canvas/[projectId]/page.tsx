@@ -20,7 +20,7 @@ import { useTranslation } from "react-i18next";
 import AppShell from "@/components/layout/AppShell";
 import CanvasLoader from "@/components/layout/CanvasLoader";
 import StudioAccountMenu from "@/components/layout/StudioAccountMenu";
-import { ArrowLeftOutlined, DeleteOutlined, KeyboardOutlined, PlusOutlined, Settings05Icon } from "@/components/ui/AppIcon";
+import { ArrowLeftOutlined, CustomizeToolbarIcon, DeleteOutlined, KeyboardOutlined, PlusOutlined } from "@/components/ui/AppIcon";
 import ConfirmModal from "@/components/ui/ConfirmModal";
 import DestructiveConfirmModal from "@/components/ui/DestructiveConfirmModal";
 import {
@@ -55,7 +55,7 @@ const DirectorOverlay = dynamic(
 
 type ProjectMenuActionKey = "back" | "new" | "delete";
 type ProjectMenuItem =
-  | { key: ProjectMenuActionKey; label: string }
+  | { key: ProjectMenuActionKey; label: string; variant?: "destructive" }
   | { key: "divider"; divider: true };
 
 const PROJECT_MENU_ICONS = {
@@ -161,7 +161,8 @@ export default function CanvasPage({
       { key: "back", label: t("project.back") },
       { key: "divider", divider: true },
       { key: "new", label: t("project.new") },
-      { key: "delete", label: t("project.delete") },
+      { key: "divider", divider: true },
+      { key: "delete", label: t("project.delete"), variant: "destructive" },
     ],
     [t],
   );
@@ -205,7 +206,11 @@ export default function CanvasPage({
             if ("divider" in item) return <DropdownMenuSeparator key={item.key} />;
             const Icon = PROJECT_MENU_ICONS[item.key];
             return (
-              <DropdownMenuItem key={item.key} onSelect={() => handleProjectMenuSelect(item.key)}>
+              <DropdownMenuItem
+                key={item.key}
+                variant={item.variant}
+                onSelect={() => handleProjectMenuSelect(item.key)}
+              >
                 <Icon className="size-4 text-popover-foreground" />
                 <span className="min-w-0 flex-1 truncate">{item.label}</span>
               </DropdownMenuItem>
@@ -221,7 +226,7 @@ export default function CanvasPage({
     () => [
       {
         key: "customize-toolbar",
-        icon: <Settings05Icon className="size-4 text-popover-foreground" />,
+        icon: <CustomizeToolbarIcon className="size-4 text-popover-foreground" />,
         label: t("canvas.toolbar.customize"),
       },
       {

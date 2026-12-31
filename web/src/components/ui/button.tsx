@@ -17,6 +17,9 @@ const buttonVariants = cva(
           "border-border/40 bg-secondary text-secondary-foreground hover:bg-[color-mix(in_oklch,var(--secondary),var(--foreground)_5%)] aria-expanded:bg-secondary aria-expanded:text-secondary-foreground",
         ghost:
           "hover:bg-hover-overlay hover:text-foreground aria-expanded:bg-hover-overlay aria-expanded:text-foreground",
+        /** 透明容器内触发器：不绘制自身底色，仅用透明度变化反馈 hover / 展开 */
+        bare:
+          "bg-transparent hover:bg-transparent aria-expanded:bg-transparent hover:opacity-80 aria-expanded:opacity-80",
         destructive:
           "bg-destructive/10 text-destructive hover:bg-destructive/20 focus-visible:border-destructive/40 focus-visible:ring-destructive/20 dark:bg-destructive/20 dark:hover:bg-destructive/30 dark:focus-visible:ring-destructive/40",
         link: "text-primary underline-offset-4 hover:underline",

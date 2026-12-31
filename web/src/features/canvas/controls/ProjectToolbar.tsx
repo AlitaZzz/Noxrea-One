@@ -41,7 +41,7 @@ const ProjectToolbar = memo(function ProjectToolbar({ projectMenu, trailing }: P
 
   const menuTrigger = useMemo(
     () => (
-      <Button type="button" variant="ghost" size="sm" aria-label={t("project.menu")} className="h-7 shrink-0 gap-1 rounded px-1">
+      <Button type="button" variant="bare" size="sm" aria-label={t("project.menu")} className="h-7 shrink-0 gap-1 rounded px-1">
         <img src="/favicon.ico" alt="Leosa" style={{ width: 24, height: 24 }} />
         <ChevronDownIcon
           className="shrink-0 transition-transform duration-200"
