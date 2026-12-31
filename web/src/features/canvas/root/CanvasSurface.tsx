@@ -506,8 +506,9 @@ function CanvasSurface({ slots }: CanvasSurfaceProps) {
         selectionOnDrag={false}
         selectionKeyCode={null}
         panActivationKeyCode={mediaEditorOpen ? null : "Space"}
-        panOnScroll={false}
-        zoomOnScroll={true}
+        // 画布导航约定：滚轮平移（Shift 横向），Ctrl / Meta + 滚轮缩放，触控板双指捏合缩放。
+        panOnScroll={true}
+        zoomOnScroll={false}
         zoomOnPinch={true}
         zoomOnDoubleClick={false}
         minZoom={0.1}
