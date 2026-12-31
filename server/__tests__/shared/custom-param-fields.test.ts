@@ -23,10 +23,8 @@ import {
   normalizeSchemaParams,
   parseCustomParamField,
   schemaFromPreset,
-  schemaPresetKeyFor,
   validateChannelModelFields,
   validateCustomParamField,
-  withPreservedSchemaSelections,
   type ChannelModelWriteInput,
   type CustomParamField,
   type ExecutionConfig,
@@ -439,48 +437,6 @@ describe("生效 schema 物化与统一字段顺序", () => {
       "output_format",
       "reasoning_effort",
     ]);
-  });
-
-  it("schemaPresetKeyFor：含自定义字段或顺序与预设不一致时返回 custom", () => {
-    const preset = schemaFromPreset("image_gpt");
-    expect(schemaPresetKeyFor(preset, "image")).toBe("image_gpt");
-    expect(
-      schemaPresetKeyFor({ ...preset, fieldOrder: ["quality", "resolution", "ratio", "n", "refImages"] }, "image"),
-    ).toBe("image_gpt");
-    expect(
-      schemaPresetKeyFor({ ...preset, fieldOrder: ["resolution", "quality", "ratio", "n", "refImages"] }, "image"),
-    ).toBe("custom");
-    expect(schemaPresetKeyFor({ ...preset, customFields: [outputFormatField()] }, "image")).toBe("custom");
-    expect(defaultChannelSchema("image").customFields).toBeUndefined();
-  });
-
-  it("withPreservedSchemaSelections：保留本地自定义字段完整定义与混排相对顺序，新增内置字段追加到末尾", () => {
-    const previous: ParamSchema = {
-      ...defaultChannelSchema("image", "flux-pro"),
-      fieldOrder: ["ratio", "output_format", "resolution", "n", "refImages"],
-      customFields: [outputFormatField()],
-    };
-    const switched = withPreservedSchemaSelections(schemaFromPreset("image_gpt"), previous);
-    expect(switched.fieldOrder).toEqual([
-      "ratio",
-      "output_format",
-      "resolution",
-      "n",
-      "refImages",
-      "quality",
-    ]);
-    expect(switched.customFields).toEqual([outputFormatField()]);
-    expect(switched.customFields?.[0]).not.toBe(previous.customFields?.[0]);
-    expect(switched.fields.map((field) => field.key)).toEqual([
-      "quality",
-      "resolution",
-      "ratio",
-      "n",
-      "refImages",
-    ]);
-    const withoutCustom = withPreservedSchemaSelections(schemaFromPreset("image_gpt"), { ...previous, customFields: [], fieldOrder: ["ratio", "resolution", "n", "refImages"] });
-    expect(withoutCustom.customFields).toBeUndefined();
-    expect(withoutCustom.fieldOrder).toEqual(["ratio", "resolution", "n", "refImages", "quality"]);
   });
 
   it("标签解析：字段按语言回落，选项按自有属性安全读取", () => {
@@ -1097,6 +1053,6 @@ describe("前台交集与参数规范化（样例 A / B）", () => {
     const normalized = normalizeExecutionConfig({ version: 1 }, "text", "openai-chat", "deepseek-chat");
     expect(normalized.mappings.some((m) => m.source === "reasoning_effort")).toBe(false);
     const schema = textSchemaWith([reasoningEffortField()]);
-    expect(schemaPresetKeyFor(schema, "text")).toBe("custom");
+    expect(schema.customFields).toHaveLength(1);
   });
 });

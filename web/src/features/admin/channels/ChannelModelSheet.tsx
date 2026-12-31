@@ -191,7 +191,7 @@ export function ChannelModelSheet({
           });
           targetId = `cm-schema-field-${fieldKey}`;
         } else {
-          targetId = "cm-schema-preset";
+          targetId = "cm-schema-fields";
         }
         break;
       }

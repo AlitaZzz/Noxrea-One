@@ -13,12 +13,9 @@ import {
   type ParamField,
   type ParamFieldValue,
   sameOption,
-  SCHEMA_PRESETS,
   schemaCanonicalFields,
   schemaFieldByKey,
-  schemaFromPreset,
   schemaOptionSuggestions,
-  schemaPresetKeyFor,
   sortSchemaOptionValues,
   uniqueValues,
   VIDEO_MODES,
@@ -26,7 +23,6 @@ import {
   type VideoModeDefinition,
   videoModeMaxImages,
   videoModeRoles,
-  withPreservedSchemaSelections,
 } from "@leosa/shared/channels";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -46,7 +42,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
-import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
+import { FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NumberInput } from "@/components/ui/number-input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -704,7 +700,7 @@ type CustomDialogState =
   | { mode: "edit"; key: string }
   | null;
 
-/** 前台能力编辑器：视频模式、参数预设、可排序的已开放参数、可添加参数与前台表单预览。 */
+/** 前台能力编辑器：视频模式、可排序的已开放参数、可添加参数与前台表单预览。 */
 export function ChannelSchemaEditor({
   draft,
   updateDraft,
@@ -727,21 +723,6 @@ export function ChannelSchemaEditor({
   const customByKey = new Map(customFields.map((definition) => [definition.key, definition]));
   const effectiveSchema = materializeParamSchema(capability, draft.paramSchema);
   const orderKeys = schemaFieldOrderOf(draft).filter((key) => !managedKeys.has(key));
-  const presetKey = schemaPresetKeyFor(draft.paramSchema, capability);
-  const presets = Object.entries(SCHEMA_PRESETS).filter(([, preset]) => preset.capability === capability);
-  const draftVm = capability === "video" ? draftVideoModes(draft) : null;
-  const presetLabel =
-    presetKey === "custom"
-      ? String(t("admin.channels.schemaEditor.presetCustom"))
-      : (SCHEMA_PRESETS[presetKey]?.label ?? presetKey);
-  const schemaHint = draftVm
-    ? String(
-        t("admin.channels.channelModelSheet.schemaHintWithModes", {
-          preset: presetLabel,
-          defaultMode: videoModeLabelOf(t, draftVm.default),
-        }),
-      )
-    : String(t("admin.channels.channelModelSheet.schemaHint", { preset: presetLabel }));
 
   const dragOriginRef = useRef<string[] | null>(null);
   const [draggingKey, setDraggingKey] = useState<string | null>(null);
@@ -932,50 +913,7 @@ export function ChannelSchemaEditor({
         />
       ) : null}
 
-      <Card className="gap-3 py-4">
-        <CardContent className="px-4">
-          <Field
-            className="max-w-[320px] gap-1.5"
-            data-invalid={schemaLevelError ? true : undefined}
-          >
-            <FieldLabel htmlFor="cm-schema-preset" className="text-xs font-medium">
-              {t("admin.channels.schemaEditor.presetLabel")}
-            </FieldLabel>
-            <Select
-              value={presetKey}
-              onValueChange={(value) => {
-                if (value === "custom") return;
-                applyDraft((prev) => ({
-                  ...prev,
-                  paramSchema: withPreservedSchemaSelections(schemaFromPreset(value), prev.paramSchema),
-                }));
-              }}
-            >
-              <SelectTrigger
-                id="cm-schema-preset"
-                className="h-9 w-full text-[13px]"
-                aria-label={String(t("admin.channels.schemaEditor.presetLabel"))}
-                aria-invalid={schemaLevelError ? true : undefined}
-                aria-describedby={schemaLevelError ? "cm-schema-preset-error" : undefined}
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {presets.map(([key, preset]) => (
-                  <SelectItem key={key} value={key}>
-                    {preset.label}
-                  </SelectItem>
-                ))}
-                <SelectItem value="custom">{t("admin.channels.schemaEditor.presetCustom")}</SelectItem>
-              </SelectContent>
-            </Select>
-            <AdminFieldError id="cm-schema-preset-error" message={schemaLevelError} />
-            <FieldDescription className="text-xs leading-relaxed">{schemaHint}</FieldDescription>
-          </Field>
-        </CardContent>
-      </Card>
-
-      <Card className="gap-4 py-4">
+      <Card id="cm-schema-fields" tabIndex={-1} className="gap-4 py-4 outline-none">
         <CardHeader className="gap-1 px-4">
           <div className="flex flex-wrap items-center gap-2">
             <CardTitle className="text-sm">
@@ -990,6 +928,7 @@ export function ChannelSchemaEditor({
           </CardDescription>
         </CardHeader>
         <CardContent className="px-4">
+          <AdminFieldError id="cm-schema-fields-error" message={schemaLevelError} />
           {openItems.length === 0 ? (
             <Empty className="border border-dashed p-6">
               <EmptyHeader className="gap-1">

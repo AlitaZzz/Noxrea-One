@@ -1353,7 +1353,6 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
     expect(tabOf("基本")).toHaveAttribute("data-state", "active");
 
     fireEvent.mouseDown(tabOf("前台能力"), { button: 0 });
-    expect(activeDialog()).toHaveTextContent("当前预设：自定义 · 默认视频模式：图生视频");
     expect(activeDialog()).toHaveTextContent("4 项");
     expect(screen.getByRole("checkbox", { name: "图生视频" })).toHaveAttribute(
       "aria-checked",
@@ -1455,7 +1454,6 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
     fireEvent.click(rowOf("gpt-image-1"));
     fireEvent.mouseDown(tabOf("前台能力"), { button: 0 });
     expect(activeDialog()).toHaveTextContent("5 项");
-    expect(activeDialog()).toHaveTextContent("当前预设：自定义");
     // 内置清晰度 / 画幅比例前台固定为分段控件，字段类型徽章按前台实际控件显示
     for (const key of ["resolution", "ratio", "quality"]) {
       const card = byId(`cm-schema-field-${key}`);
@@ -1881,7 +1879,6 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
       "OpenAI 文本（openai-chat）",
     );
     fireEvent.mouseDown(tabOf("前台能力"), { button: 0 });
-    expect(activeDialog()).toHaveTextContent("当前预设：文本 · 对话");
     fireEvent.mouseDown(tabOf("基本"), { button: 0 });
 
     const constants = byId<HTMLTextAreaElement>("cm-constants");

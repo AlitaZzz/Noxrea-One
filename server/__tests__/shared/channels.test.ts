@@ -50,7 +50,6 @@ import {
   schemaCanonicalFields,
   schemaFieldByKey,
   schemaFromPreset,
-  schemaPresetKeyFor,
   schemaOptionSuggestions,
   schemaFieldSeed,
   sortSchemaOptionValues,
@@ -66,7 +65,6 @@ import {
   videoModeMaxImages,
   videoModeRoles,
   videoModeSources,
-  withPreservedSchemaSelections,
   type ChannelModelRecord,
   type ChannelRecord,
   type ExecutionConfig,
@@ -326,27 +324,12 @@ describe("字段 schema 预设与默认 schema", () => {
     expect(schemaFieldSeed("text", "temperature")?.default).toBe(0.7);
   });
 
-  it("schemaFromPreset 应用 overrides；schemaPresetKeyFor 精确匹配与 custom", () => {
+  it("schemaFromPreset 应用 overrides", () => {
     const schema = schemaFromPreset("video_standard", {
       ratio: { options: ["16:9", "9:16"], default: "16:9" },
       resolution: { options: ["720p", "1080p"], default: "720p" },
     });
     expect(schemaFieldByKey(schema, "ratio")).toMatchObject({ options: ["16:9", "9:16"], default: "16:9" });
-    expect(schemaPresetKeyFor(schema, "video")).toBe("custom");
-    expect(schemaPresetKeyFor(schemaFromPreset("text_chat"), "text")).toBe("text_chat");
-    expect(schemaPresetKeyFor(schemaFromPreset("image_gpt"), "image")).toBe("image_gpt");
-    expect(schemaPresetKeyFor(schemaFromPreset("image_gpt"), "image")).not.toBe("image_standard");
-  });
-
-  it("withPreservedSchemaSelections 切换预设时保留已选比例 / 分辨率与仍在选项内的默认值", () => {
-    const previous = schemaFromPreset("image_standard", {
-      ratio: { options: ["16:9", "9:16"], default: "9:16" },
-      resolution: { options: ["1k", "2k"], default: "2k" },
-    });
-    const next = withPreservedSchemaSelections(schemaFromPreset("image_gpt"), previous);
-    expect(schemaFieldByKey(next, "ratio")).toMatchObject({ options: ["16:9", "9:16"], default: "9:16" });
-    expect(schemaFieldByKey(next, "resolution")).toMatchObject({ options: ["1k", "2k"], default: "2k" });
-    expect(schemaFieldByKey(next, "quality")).toMatchObject({ default: "auto" });
   });
 
   it("schemaOptionSuggestions / sortSchemaOptionValues 按候选池顺序输出，auto 排图片比例首位", () => {

@@ -556,84 +556,8 @@ export function schemaFromPreset(presetKey: string, overrides: Record<string, Pa
   return { version: 1, fields };
 }
 
-export function schemaPresetKeyFor(schema: ParamSchema | null | undefined, capability: ChannelCapability): string {
-  if ((schema?.customFields ?? []).length > 0) return "custom";
-  const current = JSON.stringify(schema?.fields ?? []);
-  const currentOrder = storedSchemaFieldOrder(schema);
-  for (const [key, preset] of Object.entries(SCHEMA_PRESETS)) {
-    if (preset.capability !== capability) continue;
-    if (JSON.stringify(schemaFromPreset(key).fields) !== current) continue;
-    if (currentOrder.length !== preset.keys.length) continue;
-    if (currentOrder.every((fieldKey, index) => fieldKey === preset.keys[index])) return key;
-  }
-  return "custom";
-}
-
 export function schemaFieldByKey(schema: ParamSchema | null | undefined, key: string): ParamField | null {
   return (schema?.fields ?? []).find((f) => f.key === key) ?? null;
-}
-
-/** 已存储 schema 的生效 key 顺序：显式 fieldOrder 中仍启用的 key 在前，其余按内置字段与本地自定义字段顺序补齐。 */
-function storedSchemaFieldOrder(schema: ParamSchema | null | undefined): string[] {
-  const fallback: string[] = [];
-  const addFallback = (key: unknown) => {
-    if (typeof key === "string" && key && !fallback.includes(key)) fallback.push(key);
-  };
-  for (const field of Array.isArray(schema?.fields) ? schema!.fields : []) addFallback(field?.key);
-  for (const custom of Array.isArray(schema?.customFields) ? schema!.customFields! : []) addFallback(custom?.key);
-  const enabled = new Set(fallback);
-  const out: string[] = [];
-  if (Array.isArray(schema?.fieldOrder)) {
-    for (const key of schema.fieldOrder) {
-      if (typeof key === "string" && enabled.has(key) && !out.includes(key)) out.push(key);
-    }
-  }
-  for (const key of fallback) {
-    if (!out.includes(key)) out.push(key);
-  }
-  return out;
-}
-
-export function withPreservedSchemaSelections(nextSchema: ParamSchema, previousSchema: ParamSchema | null | undefined): ParamSchema {
-  for (const key of SCHEMA_OPTION_SELECTION_KEYS) {
-    const previous = schemaFieldByKey(previousSchema, key);
-    const next = schemaFieldByKey(nextSchema, key);
-    if (!previous || !next || !Array.isArray(previous.options) || !previous.options.length) continue;
-    const options = cloneData(previous.options);
-    next.options = options;
-    if (previous.default !== undefined) {
-      const matched = options.find((option) => sameOption(option, previous.default));
-      if (matched !== undefined) next.default = matched;
-    }
-  }
-  // 切换内置预设时保留当前模型本地的自定义字段完整定义
-  const customFields = previousSchema?.customFields;
-  if (customFields && customFields.length > 0) nextSchema.customFields = cloneData(customFields);
-  else delete nextSchema.customFields;
-  if (previousSchema) {
-    // 保留仍启用字段（内置与自定义混排）的原相对顺序，新预设新增字段按预设顺序追加到末尾
-    const nextFieldKeys = nextSchema.fields.map((field) => field.key);
-    const enabled = new Set<string>([
-      ...nextFieldKeys,
-      ...(nextSchema.customFields ?? []).map((custom) => custom.key),
-    ]);
-    const order: string[] = [];
-    const seen = new Set<string>();
-    for (const key of storedSchemaFieldOrder(previousSchema)) {
-      if (enabled.has(key) && !seen.has(key)) {
-        seen.add(key);
-        order.push(key);
-      }
-    }
-    for (const key of nextFieldKeys) {
-      if (!seen.has(key)) {
-        seen.add(key);
-        order.push(key);
-      }
-    }
-    nextSchema.fieldOrder = order;
-  }
-  return nextSchema;
 }
 
 export function schemaOptionSuggestions(canonical: ParamField, capability: ChannelCapability): (string | number)[] {
