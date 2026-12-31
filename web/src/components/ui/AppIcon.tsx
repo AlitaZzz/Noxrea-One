@@ -72,6 +72,7 @@ import {
   RotateCw as LucideRotateCw,
   Scissors as LucideScissors,
   Search as LucideSearch,
+  Sparkles as LucideSparkles,
   Square as LucideSquare,
   SquareDashed as LucideSquareDashed,
   SquareX as LucideSquareX,
@@ -89,6 +90,7 @@ import {
   Video as LucideVideo,
   Wand2 as LucideWand2,
   Waypoints as LucideWaypoints,
+  Workflow as LucideWorkflow,
   X as LucideX,
   ZoomIn as LucideZoomIn,
   ZoomOut as LucideZoomOut,
@@ -323,6 +325,7 @@ const SearchOutlined = adaptIcon(LucideSearch);
 const SelectOutlined = adaptIcon(LucideMousePointer2);
 const SettingOutlined = InspectorEmptyIcon;
 const SnippetsOutlined = adaptIcon(LucideClipboard);
+const SparklesOutlined = adaptIcon(LucideSparkles);
 const StarFilled = adaptIcon(LucideStar);
 const StarOutlined = adaptIcon(LucideStar);
 const StepBackwardOutlined = adaptIcon(LucideStepBack);
@@ -335,6 +338,7 @@ const UndoOutlined = adaptIcon(LucideUndo2);
 const UploadOutlined = adaptIcon(LucideUpload);
 const UserOutlined = adaptIcon(LucideUser);
 const VideoCameraOutlined = adaptIcon(LucideVideo);
+const WorkflowOutlined = adaptIcon(LucideWorkflow);
 const WarningOutlined = adaptIcon(LucideTriangleAlert);
 const ZoomInOutlined = adaptIcon(LucideZoomIn);
 const ZoomOutOutlined = adaptIcon(LucideZoomOut);
@@ -400,9 +404,9 @@ export {
   MinusOutlined, MoonOutlined, PartitionOutlined, PauseCircleFilled, PictureOutlined,
   PlayCircleFilled, PlayCircleOutlined, PlusOutlined, Quote, RedoOutlined,
   ReloadOutlined, RightOutlined, RobotOutlined, RotateRightOutlined, ScissorOutlined,
-  SearchOutlined, SelectOutlined, SettingOutlined, SnippetsOutlined, SpeedOutlined, StarFilled, StarOutlined, StepBackwardOutlined,
+  SearchOutlined, SelectOutlined, SettingOutlined, SnippetsOutlined, SparklesOutlined, SpeedOutlined, StarFilled, StarOutlined, StepBackwardOutlined,
   StepForwardOutlined, Strikethrough, SunOutlined, SwapOutlined, ThemeModeOutlined, Type, Underline, UndoOutlined, UploadOutlined, UserOutlined,
-  VideoCameraOutlined, Wand2, WarningOutlined, ZoomInOutlined, ZoomOutOutlined,
+  VideoCameraOutlined, Wand2, WarningOutlined, WorkflowOutlined, ZoomInOutlined, ZoomOutOutlined,
 };
 
 export function LoadingOutlined({

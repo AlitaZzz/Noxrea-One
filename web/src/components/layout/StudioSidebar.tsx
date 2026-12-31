@@ -10,7 +10,7 @@ import { usePathname } from "next/navigation";
 import { type ComponentType, type CSSProperties, type ReactNode, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 
-import { AppstoreOutlined, StarOutlined } from "@/components/ui/AppIcon";
+import { SparklesOutlined, WorkflowOutlined } from "@/components/ui/AppIcon";
 import {
   Sidebar,
   SidebarContent,
@@ -67,8 +67,8 @@ function writeCollapsed(collapsed: boolean): void {
 }
 
 const NAV_ITEMS = [
-  { href: "/inspirations", labelKey: "studio.nav.inspirations", icon: StarOutlined },
-  { href: "/project", labelKey: "studio.nav.canvas", icon: AppstoreOutlined },
+  { href: "/inspirations", labelKey: "studio.nav.inspirations", icon: SparklesOutlined },
+  { href: "/project", labelKey: "studio.nav.canvas", icon: WorkflowOutlined },
 ] as const;
 
 function StudioNavLink({ item, active }: {
