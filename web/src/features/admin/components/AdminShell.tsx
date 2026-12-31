@@ -14,8 +14,8 @@ import {
   PictureOutlined,
   SettingOutlined,
   SnippetsOutlined,
+  SparklesOutlined,
   SpeedOutlined,
-  StarOutlined,
   UserOutlined,
 } from "@/components/ui/AppIcon";
 import {
@@ -78,7 +78,7 @@ const NAV_GROUPS: ReadonlyArray<{ labelKey: string; items: readonly AdminNavItem
       {
         href: "/admin/inspirations",
         labelKey: "admin.nav.inspirations",
-        icon: StarOutlined,
+        icon: SparklesOutlined,
       },
     ],
   },
