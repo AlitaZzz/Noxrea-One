@@ -56,7 +56,7 @@ const DirectorOverlay = dynamic(
 type ProjectMenuActionKey = "back" | "new" | "delete";
 type ProjectMenuItem =
   | { key: ProjectMenuActionKey; label: string; variant?: "destructive" }
-  | { key: "divider"; divider: true };
+  | { key: `divider-${string}`; divider: true };
 
 const PROJECT_MENU_ICONS = {
   back: ArrowLeftOutlined,
@@ -159,9 +159,9 @@ export default function CanvasPage({
   const projectMenuItems = useMemo<ProjectMenuItem[]>(
     () => [
       { key: "back", label: t("project.back") },
-      { key: "divider", divider: true },
+      { key: "divider-back", divider: true },
       { key: "new", label: t("project.new") },
-      { key: "divider", divider: true },
+      { key: "divider-delete", divider: true },
       { key: "delete", label: t("project.delete"), variant: "destructive" },
     ],
     [t],

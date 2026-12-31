@@ -217,7 +217,7 @@ export function resolveOrderedPlacements(
 }
 
 export function isPlacementHidden(scope: string, placement: CanvasToolPlacement): boolean {
-  if (placement.required || placement.customizable === false) return false;
+  if (placement.customizable === false) return false;
   const prefs = state.surfaces[scope];
   const key = placementKey(placement);
   if (prefs?.hidden.includes(key)) return true;

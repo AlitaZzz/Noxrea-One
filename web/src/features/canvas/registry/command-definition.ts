@@ -161,8 +161,6 @@ export interface CanvasToolPlacement {
   nodeType?: string;
   /** context-menu 界面局部范围：create / canvas / node */
   scope?: ContextMenuKind;
-  /** 必需入口（不可隐藏）：自定义工具栏入口使用 */
-  required?: boolean;
   /** 是否进入自定义工具栏与偏好体系；瞬态状态控件为 false（默认 true） */
   customizable?: boolean;
   /** 自定义工具栏中的展示文案覆盖（命令文案随上下文变化时使用） */

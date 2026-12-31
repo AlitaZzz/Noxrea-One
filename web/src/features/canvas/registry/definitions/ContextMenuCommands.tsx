@@ -1,7 +1,6 @@
 /** 右键菜单命令与 placement（specs/canvas/canvas-node-tool-registry.md 2.5）。 */
 import {
   AppstoreOutlined,
-  CustomizeToolbarIcon,
   ExpandOutlined,
   RedoOutlined,
   SelectOutlined,
@@ -16,7 +15,6 @@ import {
 import { modKey } from "@/lib/platform";
 
 import type { CanvasCommandDefinition, CanvasToolPlacement } from "../command-definition";
-import { openToolbarCustomizer } from "../toolbar-customizer-store";
 
 export const CONTEXT_MENU_COMMANDS: readonly CanvasCommandDefinition[] = [
   {
@@ -80,13 +78,6 @@ export const CONTEXT_MENU_COMMANDS: readonly CanvasCommandDefinition[] = [
       redoAction();
     },
   },
-  {
-    id: "customize-toolbar",
-    labelKey: "canvas.toolbar.customize",
-    icon: () => <CustomizeToolbarIcon />,
-    applicable: (ctx) => ctx.surface === "context-menu" && ctx.menuKind === "canvas",
-    run: () => openToolbarCustomizer(),
-  },
 ];
 
 export const CONTEXT_MENU_PLACEMENTS: readonly CanvasToolPlacement[] = [
@@ -97,5 +88,4 @@ export const CONTEXT_MENU_PLACEMENTS: readonly CanvasToolPlacement[] = [
   { surface: "context-menu", command: "fit-view", scope: "canvas", category: "view", defaultOrder: 50, defaultVisible: true },
   { surface: "context-menu", command: "undo", scope: "canvas", category: "history", defaultOrder: 60, defaultVisible: true },
   { surface: "context-menu", command: "redo", scope: "canvas", category: "history", defaultOrder: 70, defaultVisible: true },
-  { surface: "context-menu", command: "customize-toolbar", scope: "canvas", category: "settings", defaultOrder: 80, defaultVisible: true, required: true },
 ];

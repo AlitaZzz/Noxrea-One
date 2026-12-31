@@ -148,7 +148,7 @@ describe("tool registry resolution", () => {
     ).map((tool) => tool.command.id);
     expect(canvasIds).toContain("upload");
     expect(canvasIds).toContain("undo");
-    expect(canvasIds).toContain("customize-toolbar");
+    expect(canvasIds).not.toContain("customize-toolbar");
     expect(canvasIds).not.toContain("copy-selection");
 
     const nodeIds = resolveSurface(
@@ -231,13 +231,7 @@ describe("tool persistence", () => {
     expect(resolveSurface("canvas-controls", context("canvas-controls"))[0]?.command.id).toBe("panel-toggle");
   });
 
-  it("必需入口不可隐藏；内置 placement 全部带唯一 key", () => {
-    const customize = getPlacementsForSurface("context-menu").find(
-      (p) => p.command === "customize-toolbar",
-    )!;
-    expect(isPlacementHidden("context-menu:canvas", customize)).toBe(false);
-    setPlacementHidden("context-menu:canvas", "context-menu:customize-toolbar", true);
-    expect(isPlacementHidden("context-menu", customize)).toBe(false);
+  it("内置 placement 全部带唯一 key", () => {
     const keys = getPlacementsForSurface("context-menu").map(
       (p) => p.placementId ?? `${p.surface}:${p.command}`,
     );

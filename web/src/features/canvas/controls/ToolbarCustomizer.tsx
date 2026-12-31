@@ -254,7 +254,6 @@ export function ToolbarCustomizer() {
                                   </span>
                                   <Switch
                                     checked={!hidden}
-                                    disabled={placement.required}
                                     aria-label={t("canvas.toolbar.toggleVisibility")}
                                     onCheckedChange={(checked) =>
                                       setPlacementHidden(activeContext.scope, key, !checked)
