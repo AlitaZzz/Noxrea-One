@@ -27,6 +27,7 @@ function CanvasControls() {
     ports: NOOP_COMMAND_PORTS,
   };
   const tools = resolveSurface("canvas-controls", ctx);
+  if (tools.length === 0) return null;
   return (
     <Card className="pointer-events-auto flex h-10 w-fit flex-row items-center gap-1 rounded-lg bg-card/70 px-1.5 py-0 backdrop-blur-[10px]">
       {tools.map((tool, index) => {

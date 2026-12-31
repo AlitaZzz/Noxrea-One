@@ -10,6 +10,7 @@ import {
   EMPTY_COMMAND_STATE,
   NOOP_COMMAND_PORTS,
 } from "@/features/canvas/registry/command-definition";
+import { getCustomizerContexts } from "@/features/canvas/registry/customizer-contexts";
 import {
   canConnect,
   createNodeOfType,
@@ -58,11 +59,11 @@ describe("node-registry", () => {
     expect(definitions).toHaveLength(7);
     expect(new Set(definitions.map((d) => d.type)).size).toBe(7);
     expect(definitions.map((d) => d.type)).toEqual([
-      NODE_TYPE.DIRECTOR,
+      NODE_TYPE.TEXT,
       NODE_TYPE.IMAGE,
       NODE_TYPE.VIDEO,
-      NODE_TYPE.TEXT,
       NODE_TYPE.AUDIO,
+      NODE_TYPE.DIRECTOR,
       NODE_TYPE.TIMELINE,
       NODE_TYPE.GROUP,
     ]);
@@ -203,11 +204,13 @@ describe("tool registry resolution", () => {
 
 describe("tool persistence", () => {
   it("隐藏 / 排序偏好只影响解析结果，不影响其他界面；重置恢复默认", () => {
-    setPlacementHidden("node-toolbar", "node-toolbar:image-crop", true);
+    const imageScope = "node-toolbar:image-node";
+    const imageCropKey = "node-toolbar:image-node:image-crop";
+    setPlacementHidden(imageScope, imageCropKey, true);
     const node = createNodeOfType(NODE_TYPE.IMAGE, { position: { x: 0, y: 0 } });
     const ctx = context("node-toolbar", { node, nodeType: NODE_TYPE.IMAGE });
     expect(resolveSurface("node-toolbar", ctx).map((t) => t.command.id)).not.toContain("image-crop");
-    expect(localStorage.getItem(TOOL_PREFS_STORAGE_KEY)).toContain("node-toolbar:image-crop");
+    expect(localStorage.getItem(TOOL_PREFS_STORAGE_KEY)).toContain(imageCropKey);
 
     setSurfaceOrder("canvas-controls", ["canvas-controls:zoom-controls", "canvas-controls:panel-toggle"]);
     const controlIds = resolveSurface("canvas-controls", context("canvas-controls")).map(
@@ -222,7 +225,7 @@ describe("tool persistence", () => {
       "panel-toggle",
     ]);
 
-    resetSurfacePrefs("node-toolbar");
+    resetSurfacePrefs(imageScope);
     resetSurfacePrefs("canvas-controls");
     expect(resolveSurface("node-toolbar", ctx).map((t) => t.command.id)).toContain("image-crop");
     expect(resolveSurface("canvas-controls", context("canvas-controls"))[0]?.command.id).toBe("panel-toggle");
@@ -232,8 +235,8 @@ describe("tool persistence", () => {
     const customize = getPlacementsForSurface("context-menu").find(
       (p) => p.command === "customize-toolbar",
     )!;
-    expect(isPlacementHidden("context-menu", customize)).toBe(false);
-    setPlacementHidden("context-menu", "context-menu:customize-toolbar", true);
+    expect(isPlacementHidden("context-menu:canvas", customize)).toBe(false);
+    setPlacementHidden("context-menu:canvas", "context-menu:customize-toolbar", true);
     expect(isPlacementHidden("context-menu", customize)).toBe(false);
     const keys = getPlacementsForSurface("context-menu").map(
       (p) => p.placementId ?? `${p.surface}:${p.command}`,
@@ -266,17 +269,70 @@ describe("tool persistence", () => {
 
 describe("placement 默认隐藏与显式显示", () => {
   it("defaultVisible:false 未设置时隐藏；用户显式显示后可覆盖默认隐藏", () => {
-    const placement = {
-      surface: "node-toolbar" as const,
-      command: "node-info",
-      category: "primary",
-      defaultOrder: 99,
-      defaultVisible: false,
-    };
-    expect(isPlacementHidden("node-toolbar", placement)).toBe(true);
-    setPlacementHidden("node-toolbar", "node-toolbar:node-info", false);
-    expect(isPlacementHidden("node-toolbar", placement)).toBe(false);
-    setPlacementHidden("node-toolbar", "node-toolbar:node-info", true);
-    expect(isPlacementHidden("node-toolbar", placement)).toBe(true);
+    const registered = getPlacementsForSurface("node-toolbar").find(
+      (item) => item.command === "node-info" && item.nodeType === NODE_TYPE.IMAGE,
+    )!;
+    const placement = { ...registered, defaultVisible: false };
+    const scope = "node-toolbar:image-node";
+    const key = "node-toolbar:image-node:node-info";
+    expect(isPlacementHidden(scope, placement)).toBe(true);
+    setPlacementHidden(scope, key, false);
+    expect(isPlacementHidden(scope, placement)).toBe(false);
+    setPlacementHidden(scope, key, true);
+    expect(isPlacementHidden(scope, placement)).toBe(true);
+  });
+});
+
+describe("自定义工具栏上下文与节点类型作用域", () => {
+  it("节点工具条按节点类型分区，每个类型只包含自己的 placement 且独立偏好", () => {
+    const contexts = getCustomizerContexts("node-toolbar", (key) => key);
+    expect(contexts.map((context) => context.id)).toEqual([
+      NODE_TYPE.TEXT,
+      NODE_TYPE.IMAGE,
+      NODE_TYPE.VIDEO,
+      NODE_TYPE.AUDIO,
+      NODE_TYPE.DIRECTOR,
+      NODE_TYPE.TIMELINE,
+      NODE_TYPE.GROUP,
+    ]);
+    const image = contexts.find((context) => context.id === NODE_TYPE.IMAGE)!;
+    const video = contexts.find((context) => context.id === NODE_TYPE.VIDEO)!;
+    expect(image.placements.map((placement) => placement.command)).toContain("image-crop");
+    expect(image.placements.map((placement) => placement.command)).not.toContain("video-crop");
+    expect(video.placements.map((placement) => placement.command)).toContain("video-crop");
+    expect(video.placements.map((placement) => placement.command)).not.toContain("image-crop");
+
+    // 图片隐藏裁剪 / 信息不影响视频节点工具条
+    setPlacementHidden(image.scope, "node-toolbar:image-node:image-crop", true);
+    setPlacementHidden(image.scope, "node-toolbar:image-node:node-info", true);
+    const imageNode = createNodeOfType(NODE_TYPE.IMAGE, { position: { x: 0, y: 0 } });
+    const videoNode = createNodeOfType(NODE_TYPE.VIDEO, { position: { x: 0, y: 0 } });
+    const imageIds = resolveSurface(
+      "node-toolbar",
+      context("node-toolbar", { node: imageNode, nodeType: NODE_TYPE.IMAGE }),
+    ).map((tool) => tool.command.id);
+    const videoIds = resolveSurface(
+      "node-toolbar",
+      context("node-toolbar", { node: videoNode, nodeType: NODE_TYPE.VIDEO }),
+    ).map((tool) => tool.command.id);
+    expect(imageIds).not.toContain("image-crop");
+    expect(imageIds).not.toContain("node-info");
+    expect(videoIds).toContain("video-crop");
+    expect(videoIds).toContain("node-info");
+  });
+
+  it("瞬态变速调节控件不进入自定义工具栏，多选 / 右键按菜单分区", () => {
+    const audio = getCustomizerContexts("node-toolbar", (key) => key).find(
+      (context) => context.id === NODE_TYPE.AUDIO,
+    )!;
+    expect(audio.placements.map((placement) => placement.command)).not.toContain("audio-speed-panel");
+    expect(getCustomizerContexts("selection-toolbar", (key) => key).map((c) => c.id)).toEqual([
+      "primary",
+      "more",
+    ]);
+    expect(getCustomizerContexts("context-menu", (key) => key).map((c) => c.id)).toEqual([
+      "canvas",
+      "node",
+    ]);
   });
 });

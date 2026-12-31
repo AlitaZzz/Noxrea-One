@@ -148,23 +148,21 @@ export function NodeOverlays({ panels, nodes, selectedNodeIds, toolbarMode }: No
           多选时整体让位给聚合工具条，避免每个选中节点各挂一条 */}
       {toolbarMode.kind === "per-node" && Array.from(selectedNodeIds).map((nid) => {
         const n = nodes.find((x) => x.id === nid);
+        if (isNodeInEditorUiState(nid)) return null;
         return (
-          <RfNodeToolbar key={nid} nodeId={nid} position={Position.Top} align="center" offset={8}>
-            {isNodeInEditorUiState(nid) ? null : (
-              <NodeToolbarUI
-                nodeId={nid}
-                nodeType={n?.type}
-                onShowInspector={openInspector}
-                onOpenFrameStrip={openFrameStrip}
-                onOpenClipStrip={openClipStrip}
-                onOpenAudioClip={openAudioClip}
-                onOpenLighting={openLighting}
-                gridOpen={gridMenuNodeId === nid}
-                onGridOpenChange={handleGridMenuOpenChange}
-                dismissSignal={toolbarDismissSignal}
-              />
-            )}
-          </RfNodeToolbar>
+          <NodeToolbarUI
+            key={nid}
+            nodeId={nid}
+            nodeType={n?.type}
+            onShowInspector={openInspector}
+            onOpenFrameStrip={openFrameStrip}
+            onOpenClipStrip={openClipStrip}
+            onOpenAudioClip={openAudioClip}
+            onOpenLighting={openLighting}
+            gridOpen={gridMenuNodeId === nid}
+            onGridOpenChange={handleGridMenuOpenChange}
+            dismissSignal={toolbarDismissSignal}
+          />
         );
       })}
 

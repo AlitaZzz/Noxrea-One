@@ -6,7 +6,7 @@
 "use client";
 
 import { useReactFlow } from "@xyflow/react";
-import { memo, type ReactNode } from "react";
+import { memo, type ReactNode, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -260,6 +260,13 @@ function CanvasContextMenu(props: Props) {
           }
           return items;
         })();
+
+  // 当前菜单上下文全部项被隐藏：关闭 store 中的可见状态，避免之后取消隐藏时旧菜单突然弹出。
+  useEffect(() => {
+    if (visible && menuItems.length === 0) hide();
+  }, [visible, menuItems.length, hide]);
+
+  if (menuItems.length === 0) return null;
 
   return (
     <DropdownMenu

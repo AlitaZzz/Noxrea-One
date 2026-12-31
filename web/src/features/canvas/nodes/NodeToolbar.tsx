@@ -6,6 +6,7 @@
 "use client";
 
 import { storageKeyOf } from "@leosa/shared/url";
+import { NodeToolbar as RfNodeToolbar, Position } from "@xyflow/react";
 import { createElement, Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
@@ -20,7 +21,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { arrangeGroupLayout, ungroupSelectedNodes } from "@/features/canvas/hooks/use-group-operations";
 import {
@@ -276,17 +276,13 @@ function NodeToolbar({
   );
 
   const tools = resolveSurface("node-toolbar", ctx);
-  if (!hasContent) return null;
+  if (!hasContent || tools.length === 0) return null;
 
   return (
-    <Card className="z-20 flex h-[50px] flex-row items-center gap-1 whitespace-nowrap rounded-xl px-2.5 py-1.5">
-      {tools.map((tool, index) => {
-        const previousCategory = index > 0 ? tools[index - 1]!.placement.category : null;
-        const separator =
-          previousCategory !== null && previousCategory !== tool.placement.category ? (
-            <Separator key={`separator:${tool.key}`} orientation="vertical" className="mx-1 h-5 self-center" />
-          ) : null;
-        let content: React.ReactNode;
+    <RfNodeToolbar nodeId={nodeId} position={Position.Top} align="center" offset={8}>
+      <Card className="z-20 flex h-[50px] flex-row items-center gap-1 whitespace-nowrap rounded-xl px-2.5 py-1.5">
+        {tools.map((tool) => {
+          let content: React.ReactNode;
         if (tool.render) {
           content = createElement(tool.render, { ctx });
         } else if (tool.children) {
@@ -312,14 +308,10 @@ function NodeToolbar({
             </Tooltip>
           );
         }
-        return (
-          <Fragment key={tool.key}>
-            {separator}
-            {content}
-          </Fragment>
-        );
-      })}
-    </Card>
+          return <Fragment key={tool.key}>{content}</Fragment>;
+        })}
+      </Card>
+    </RfNodeToolbar>
   );
 }
 

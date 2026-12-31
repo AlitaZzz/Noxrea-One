@@ -156,7 +156,6 @@ export const COMMON_COMMANDS: readonly CanvasCommandDefinition[] = [
 
 export const COMMON_SELECTION_PLACEMENTS: readonly CanvasToolPlacement[] = [
   { surface: "selection-toolbar", command: "group-toggle", category: "selection", defaultOrder: 10, defaultVisible: true, displayLabelKey: "common.groupOrUngroup" },
-  { surface: "node-toolbar", command: "group-toggle", category: "primary", defaultOrder: 12, defaultVisible: true, displayLabelKey: "common.ungroup" },
   { surface: "selection-toolbar", command: "layout", category: "selection", defaultOrder: 20, defaultVisible: true, displayLabelKey: "common.organize" },
   { surface: "selection-toolbar", command: "duplicate-selection", category: "selection", defaultOrder: 30, defaultVisible: true },
   { surface: "selection-toolbar", command: "copy-selection", category: "more", defaultOrder: 40, defaultVisible: true },

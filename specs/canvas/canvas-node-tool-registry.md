@@ -104,10 +104,13 @@
    - `surface`：`"node-toolbar" | "selection-toolbar" | "context-menu" | "canvas-controls"`；
    - `command`：命令 id；
    - `category`：分组（工具条分组 / 菜单 group 由渲染器按界面语义呈现）；
-   - `defaultOrder`：默认顺序（同一界面统一序号；适用条件互斥的命令可共享区间）；
+   - `defaultOrder`：默认顺序（同一分区内统一序号；适用条件互斥的命令可共享区间）；
    - `defaultVisible`：默认显隐（默认 true；次要 / 调试动作可默认 false 并出现在自定义中）；
+   - `nodeType?`：node-toolbar 必需，placement 所属节点类型；节点工具条按节点类型独立解析与配置；
    - `scope?`：界面局部适用条件（如 context-menu 的 `"create" | "canvas" | "node"`）；`section` / `overflow` 由界面渲染策略决定，不重复声明；
-   - 偏好 key：优先显式 `placementId`（唯一字符串），否则 `${surface}:${command}`；同一命令同界面需多个位置时必须提供 `placementId`。同一命令在不同界面的偏好互相独立，但共享同一 `applicable` / `disabled` / `danger` / `children` / `run` 逻辑。
+   - `customizable?`：是否进入自定义工具栏与偏好体系（默认 true）；瞬态状态控件（如变速调节态内联控件）置 false，不暴露给用户；
+   - 偏好 key：优先显式 `placementId`（唯一字符串）；node-toolbar 缺省 `${surface}:${nodeType}:${command}`；其余缺省 `${surface}:${command}`。同一命令同界面需多个位置时必须提供 `placementId`。同一命令在不同界面的偏好互相独立，但共享同一 `applicable` / `disabled` / `danger` / `children` / `run` 逻辑。
+   - 偏好分区 scope：node-toolbar 为 `node-toolbar:${nodeType}`；selection-toolbar 为 `selection-toolbar:primary` / `selection-toolbar:more`；context-menu 为 `context-menu:canvas` / `context-menu:node`；canvas-controls 为 `canvas-controls`。同一分区内共享 order / hidden / shown。
 
 2.3 `CanvasCommandContext`（按界面构建最小上下文）：当前节点 / 选中节点集合 / 选中边、节点状态、是否生成中、面板宿主与可编辑状态、剪贴板 / 上传 / 撤销守卫状态、`translate`、以及动作能力端口（打开生成 / 文本 / 媒体 / 时间线面板、复制、粘贴、创建副本、编组 / 解组、布局、上传、导出等由 `CanvasRoot` / `CanvasOverlays` 注入）。命令与 `applicable` / `disabled` 为纯函数，不直接读全局 store、路由、通知或网络；外部副作用集中在注入端口与既有编辑动作。上下文按需构造。
 
@@ -115,7 +118,7 @@
 
 2.5 界面映射（保持当前 DOM 顺序、图标可访问名称、Tooltip 与键盘行为，迁移后默认解析结果与现状一致）：
 
-   - **节点工具条**：信息 / 节点类型动作（生成、编辑、下载、裁剪 / 抠图等现有动作）→ 命令 + placement，按节点 `applicable` / `disabled` 过滤；快捷模板 / 创建预设 → `render` 命令；保持图标模式、Tooltip、焦点与 Esc。组节点配色 / 整理等类型专属动作同样通过命令条件表达。
+   - **节点工具条**：按节点类型独立解析，按钮按用户顺序平铺（不再按 category 插入分类分隔线）；信息 / 节点类型动作（生成、编辑、下载、裁剪 / 抠图等现有动作）→ 命令 + placement，按节点 `applicable` / `disabled` 过滤；快捷模板 / 创建预设 → `render` 命令；保持图标模式、Tooltip、焦点与 Esc。组节点配色 / 整理等类型专属动作同样通过命令条件表达。全部按钮被隐藏时不渲染节点工具条（不挂 `NodeToolbar` 空容器）。
    - **多选聚合工具条**：编组 / 解组（互斥 `applicable` 或同一命令分支）、布局子菜单、创建副本、更多（复制、危险删除）→ placements；布局模式列表由共享命令子项生成，节点工具条中的组布局入口复用同一命令，不再各写一份。
    - **右键菜单**：`create` 子菜单由节点定义生成（含可创建节点顺序与图标）；`canvas`（上传 / 粘贴 / 全选 / 整理 / 适应屏幕 / 撤销 / 重做）、`node`（复制 / 复制图片 / 创建副本 / 粘贴 / 删除等）由 context-menu placements + 命令过滤；菜单渲染器只负责定位 / 焦点 / 子菜单 / 键盘 / 危险样式；删除固定 `danger`。
    - **画布视图控制条**：面板 / 小地图 / 吸附等开关为普通命令；缩放控件（百分比菜单、适应 / 重置等）为 `render` 命令控件，保持现有菜单结构与状态逻辑；全部经 `canvas-controls` 解析并可参与自定义排序 / 显隐。
@@ -123,13 +126,20 @@
 
 ### 3. 用户偏好持久化与自定义界面
 
-3.1 存储：单键 `noxrea-canvas-toolbar-prefs`，值 `{ version: 1, surfaces: { [surface]: { order: string[], hidden: string[], shown: string[] } } }`（键为 placement 偏好 key；`hidden` 为显式隐藏，`shown` 为显式显示，用于覆盖 `defaultVisible: false`）。读写集中在 `tool-persistence.ts`：JSON 损坏 / 字段类型错误 / localStorage 不可用（隐私模式、配额）一律回退默认并静默忽略；写入失败不弹通知、不阻断画布，仅本期界面沿用内存值。只接受已注册 placement key。
+3.1 存储：单键 `noxrea-canvas-toolbar-prefs`，值 `{ version: 1, surfaces: { [scope]: { order: string[], hidden: string[], shown: string[] } } }`（scope 为规则 2.2 的偏好分区 key，键为 placement 偏好 key；`hidden` 为显式隐藏，`shown` 为显式显示，用于覆盖 `defaultVisible: false`）。读写集中在 `tool-persistence.ts`：JSON 损坏 / 字段类型错误 / localStorage 不可用（隐私模式、配额）一律回退默认并静默忽略；写入失败不弹通知、不阻断画布，仅本期界面沿用内存值。只接受已注册 placement key 与已注册 scope；旧版全局 `node-toolbar` 等未注册分区 / key 在加载时清理，不做迁移。
 
 3.2 解析偏好：未知 / 已删除 id 忽略；新注册但不在 `order` 的 placement 按默认顺序插入（相对已有顺序按 `defaultOrder` 归并，不追加到用户排序末尾造成突兀）；`hidden` 中的新项默认仍可见；`defaultVisible: false` 且用户未显式设置时隐藏，用户显式设为可见后记入 `shown` 并覆盖默认隐藏。重置按钮恢复该界面默认。
 
 3.3 偏好只影响呈现顺序与显隐：不改变 `applicable` / `disabled` / `danger` 语义；隐藏工具不影响快捷键 / 右键菜单等其他入口（各 placement 偏好独立）；全部工具被隐藏时通过「自定义工具栏」入口恢复（该入口不可隐藏）。
 
-3.4 自定义界面：在画布菜单（canvas 上下文）与画布设置中提供「自定义工具栏」入口，打开对话框按界面页签列出全部 placements（含当前隐藏项），并按实际渲染分区（右键菜单 node / canvas、多选工具条 primary / more）分组展示与移动；支持排序（拖动且提供键盘可访问的上下移动等价操作，按项目现有 UI 能力选型）与显隐开关，按分组标题呈现；placement 可用 `displayLabelKey` 覆盖上下文相关命令文案（如节点工具条的「解组」）；变更即时生效并持久化，提供「恢复默认」。对话框与注册表解析共用同一份 placement 元数据与偏好 store；不复制第二份命令列表。
+3.4 自定义界面：在画布菜单（canvas 上下文）与画布设置中提供「自定义工具栏」入口，打开对话框先按界面页签、再按上下文分区：
+
+   - **节点工具条**：上下文为节点类型（按节点定义 `displayOrder`：文本 / 图片 / 视频 / 音频 / 导演台 / 时间线 / 分组，仅列出有可自定义 placement 的类型）；只显示该类型的可自定义 placement，每个节点类型独立 order / hidden / shown；
+   - **多选工具条**：上下文为 `primary` / `more`（主按钮 / 更多菜单）；
+   - **右键菜单**：上下文为 `canvas` / `node`（画布菜单 / 节点菜单）；
+   - **画布控制条**：单一上下文；
+   - 上下文内列表平铺展示，不显示 category 分类标题；使用拖放排序（拖拽手柄 + 浮层，无上下移动按钮）与显隐开关，`required` 与 `customizable: false` 项不参与自定义 / 不可隐藏；placement 可用 `displayLabelKey` 覆盖上下文相关命令文案（如节点工具条的「解组」）；变更即时生效并持久化，拖拽取消恢复起始顺序，「恢复默认」只重置当前上下文的 scope。对话框与注册表解析共用同一份 placement 元数据与偏好 store；不复制第二份命令列表。
+   - 空工具栏隐藏：某界面当前上下文解析结果为空时，不渲染空容器——节点工具条不挂 `NodeToolbar` 包装、多选工具条不渲染工具条卡片、右键菜单不弹出空菜单、画布控制条不渲染空控制条；自定义工具栏入口仍从账号菜单 / 画布菜单可达。
 
 3.5 跨标签页同步非目标；同设备刷新 / 重新打开后生效。无登录 / 跨设备同步。
 
@@ -195,3 +205,6 @@
   - 2026-12-30 二次复审修复：Agent `create_node` 工具 kind 枚举移除 `group`（与「空组即删」不变量冲突：agent 无法给新组挂成员，空组在保存 / 加载规范化时被清理；编组统一经选区编组动作创建），服务端 definitions 与前端 executors 同步移除并保持一致性测试通过。
   - 2026-12-30 三次复审根因修复：Agent 系统提示移除「编组节点」创建能力并说明编组由用户选区操作完成；`delete_nodes` 描述改为删除组连带删除全部成员；自定义工具栏按实际渲染分区展示并加分区标题，placement 支持 `displayLabelKey`（节点工具条组命令显示「解组」、多选工具条显示「编组 / 解组」）；节点工具条仅在图片 / 视频节点启用快捷模板 / 创建预设查询；连线创建菜单以节点定义 `connectionCreateOrder` 保持既有顺序；新增一致性测试锁定提示 / 工具描述。 连线创建后的新节点工厂统一经节点注册表 `createDefaultNode`（移除连接 hook 的按类型 switch），布局命令组判断使用 `NODE_TYPE.GROUP` 常量；连线创建菜单按参与节点实际输入能力（含 upload 素材不可作 target）门控输入方向选项；`useAddNode` 移除不可达的 `group` kind（空组即删）。
   - 2026-12-30 四次复审根因修复：持久化偏好通过 registry 注入的 placement key 白名单过滤加载 / 写入 / 清理未知与已删除 key；批量连线拖拽在捕获阶段监听 Escape 取消会话，组轨道拖拽不再依赖清空选区卸载；替换上传把图片 / 视频 source 切为 upload 时同事务移除入边，实时文档与规范保存 / 服务端裁剪一致。
+  - 2026-12-30 自定义工具栏重构：修正节点工具条所有节点类型共用单一 surface / 偏好导致自定义列表混入所有节点按钮与重复文案的问题；placement 新增 `nodeType` 与 `customizable`，偏好改为按分区 scope 存储（node-toolbar 按节点类型、selection-toolbar 按 primary/more、context-menu 按 canvas/node），旧全局偏好不迁移并被清理；新增 `customizer-contexts.ts` 生成上下文分区，对话框增加二级上下文选择器、按 category 分区与分区内移动、瞬态变速控件不进入自定义；测试覆盖按类型独立偏好、瞬态排除、分区上下文。
+  - 2026-12-30 自定义工具栏体验修订（用户反馈）：移除自定义列表的 category 分类标题与上下移动按钮，改为列表平铺 + 共享 `Sortable` 组件拖放排序（取消拖拽恢复原顺序）；节点工具条移除分类分隔线，顺序与自定义列表一致；所有可自定义界面在全部项隐藏时不渲染空容器（节点工具条由 UI 自持 `NodeToolbar` 包装并在无工具时返回 null，多选工具条 / 画布控制条 / 右键菜单同样短路）；i18n 移除分类 / 上移 / 下移文案并新增拖拽手柄文案。
+  - 2026-12-31 节点显示顺序调整：节点定义 `displayOrder` 调整为 文本 → 图片 → 视频 → 音频 → 导演台 → 时间线 → 分组，画布双击创建菜单、连接创建菜单外的节点展示顺序与自定义工具栏节点类型选择器统一按该顺序派生（连接创建菜单继续使用独立 `connectionCreateOrder`）。

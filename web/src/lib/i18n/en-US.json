@@ -149,7 +149,7 @@
     "tidy": "Tidy Canvas",
     "toolbar": {
       "customize": "Customize Toolbar",
-      "customizeDescription": "Adjust the order and visibility of toolbar and menu items (saved on this device only)",
+      "customizeDescription": "Drag to reorder and show or hide toolbar and menu items (saved on this device only)",
       "control": {
         "minimap": "Minimap",
         "snap": "Snap",
@@ -157,30 +157,13 @@
       },
       "quickTemplates": "Quick Templates",
       "reset": "Reset to Default",
-      "moveUp": "Move Up",
-      "moveDown": "Move Down",
+      "dragHandle": "Drag to reorder",
       "toggleVisibility": "Show or hide",
       "partition": {
         "primary": "Primary",
         "more": "More menu",
         "node": "Node context menu",
         "canvas": "Canvas context menu"
-      },
-      "category": {
-        "ai": "AI",
-        "clipboard": "Clipboard",
-        "danger": "Danger",
-        "edit": "Edit",
-        "export": "Export",
-        "history": "History",
-        "info": "Info",
-        "more": "More",
-        "primary": "Primary",
-        "selection": "Selection",
-        "settings": "Settings",
-        "upload": "Upload",
-        "view": "View",
-        "zoom": "Zoom"
       },
       "surface": {
         "nodeToolbar": "Node Toolbar",

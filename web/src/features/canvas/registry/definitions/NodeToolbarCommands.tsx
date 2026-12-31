@@ -267,29 +267,83 @@ export const NODE_TOOLBAR_COMMANDS: readonly CanvasCommandDefinition[] = [
   },
 ];
 
+type NodeToolbarPlacementSpec = Omit<CanvasToolPlacement, "surface" | "command" | "nodeType">;
+
+/** 节点工具条 placement 按节点类型展开：每个节点类型独立作用域 / 偏好 key。 */
+function nodePlacements(
+  command: string,
+  nodeTypes: readonly string[],
+  spec: NodeToolbarPlacementSpec,
+): CanvasToolPlacement[] {
+  return nodeTypes.map((nodeType) => ({
+    surface: "node-toolbar",
+    command,
+    nodeType,
+    ...spec,
+  }));
+}
+
+const ALL_NODE_TYPES = [
+  NODE_TYPE.TEXT,
+  NODE_TYPE.IMAGE,
+  NODE_TYPE.VIDEO,
+  NODE_TYPE.AUDIO,
+  NODE_TYPE.DIRECTOR,
+  NODE_TYPE.TIMELINE,
+  NODE_TYPE.GROUP,
+] as const;
+const IMAGE_VIDEO_TYPES = [NODE_TYPE.IMAGE, NODE_TYPE.VIDEO] as const;
+const IMAGE_TYPES = [NODE_TYPE.IMAGE] as const;
+const VIDEO_TYPES = [NODE_TYPE.VIDEO] as const;
+const AUDIO_TYPES = [NODE_TYPE.AUDIO] as const;
+const TEXT_TYPES = [NODE_TYPE.TEXT] as const;
+const TIMELINE_TYPES = [NODE_TYPE.TIMELINE] as const;
+const GROUP_TYPES = [NODE_TYPE.GROUP] as const;
+
 export const NODE_TOOLBAR_PLACEMENTS: readonly CanvasToolPlacement[] = [
-  { surface: "node-toolbar", command: "node-info", category: "info", defaultOrder: 1, defaultVisible: true },
-  { surface: "node-toolbar", command: "timeline-open", category: "primary", defaultOrder: 10, defaultVisible: true },
-  { surface: "node-toolbar", command: "image-panorama", category: "primary", defaultOrder: 10, defaultVisible: true },
-  { surface: "node-toolbar", command: "image-transform", category: "primary", defaultOrder: 11, defaultVisible: true },
-  { surface: "node-toolbar", command: "image-crop", category: "primary", defaultOrder: 12, defaultVisible: true },
-  { surface: "node-toolbar", command: "image-annotate", category: "primary", defaultOrder: 13, defaultVisible: true },
-  { surface: "node-toolbar", command: "image-grid-split", category: "primary", defaultOrder: 14, defaultVisible: true },
-  { surface: "node-toolbar", command: "image-angle", category: "ai", defaultOrder: 20, defaultVisible: true },
-  { surface: "node-toolbar", command: "image-lighting", category: "ai", defaultOrder: 21, defaultVisible: true },
-  { surface: "node-toolbar", command: "video-capture-menu", category: "primary", defaultOrder: 10, defaultVisible: true },
-  { surface: "node-toolbar", command: "video-clip-strip", category: "primary", defaultOrder: 11, defaultVisible: true },
-  { surface: "node-toolbar", command: "video-crop", category: "primary", defaultOrder: 12, defaultVisible: true },
-  { surface: "node-toolbar", command: "video-detach-audio", category: "primary", defaultOrder: 13, defaultVisible: true },
-  { surface: "node-toolbar", command: "audio-speed-panel", category: "primary", defaultOrder: 5, defaultVisible: true },
-  { surface: "node-toolbar", command: "audio-clip", category: "primary", defaultOrder: 10, defaultVisible: true },
-  { surface: "node-toolbar", command: "audio-speed", category: "primary", defaultOrder: 11, defaultVisible: true },
-  { surface: "node-toolbar", command: "node-quick-templates", category: "ai", defaultOrder: 22, defaultVisible: true },
-  { surface: "node-toolbar", command: "node-creation-menu", category: "ai", defaultOrder: 23, defaultVisible: true },
-  { surface: "node-toolbar", command: "asset-star", category: "export", defaultOrder: 30, defaultVisible: true },
-  { surface: "node-toolbar", command: "media-download", category: "export", defaultOrder: 31, defaultVisible: true },
-  { surface: "node-toolbar", command: "media-fullscreen", category: "export", defaultOrder: 32, defaultVisible: true },
-  { surface: "node-toolbar", command: "text-copy", category: "primary", defaultOrder: 10, defaultVisible: true },
-  { surface: "node-toolbar", command: "group-color", category: "primary", defaultOrder: 10, defaultVisible: true },
-  { surface: "node-toolbar", command: "layout", category: "primary", defaultOrder: 11, defaultVisible: true, displayLabelKey: "common.layout" },
+  ...nodePlacements("node-info", ALL_NODE_TYPES, { category: "primary", defaultOrder: 1, defaultVisible: true }),
+  ...nodePlacements("timeline-open", TIMELINE_TYPES, { category: "primary", defaultOrder: 10, defaultVisible: true }),
+  ...nodePlacements("image-panorama", IMAGE_TYPES, { category: "primary", defaultOrder: 10, defaultVisible: true }),
+  ...nodePlacements("image-transform", IMAGE_TYPES, { category: "primary", defaultOrder: 11, defaultVisible: true }),
+  ...nodePlacements("image-crop", IMAGE_TYPES, { category: "primary", defaultOrder: 12, defaultVisible: true }),
+  ...nodePlacements("image-annotate", IMAGE_TYPES, { category: "primary", defaultOrder: 13, defaultVisible: true }),
+  ...nodePlacements("image-grid-split", IMAGE_TYPES, { category: "primary", defaultOrder: 14, defaultVisible: true }),
+  ...nodePlacements("image-angle", IMAGE_TYPES, { category: "primary", defaultOrder: 20, defaultVisible: true }),
+  ...nodePlacements("image-lighting", IMAGE_TYPES, { category: "primary", defaultOrder: 21, defaultVisible: true }),
+  ...nodePlacements("video-capture-menu", VIDEO_TYPES, { category: "primary", defaultOrder: 10, defaultVisible: true }),
+  ...nodePlacements("video-clip-strip", VIDEO_TYPES, { category: "primary", defaultOrder: 11, defaultVisible: true }),
+  ...nodePlacements("video-crop", VIDEO_TYPES, { category: "primary", defaultOrder: 12, defaultVisible: true }),
+  ...nodePlacements("video-detach-audio", VIDEO_TYPES, { category: "primary", defaultOrder: 13, defaultVisible: true }),
+  // 变速调节态下的内联控件是瞬态 UI，不进入自定义工具栏
+  ...nodePlacements("audio-speed-panel", AUDIO_TYPES, {
+    category: "primary",
+    defaultOrder: 5,
+    defaultVisible: true,
+    customizable: false,
+  }),
+  ...nodePlacements("audio-clip", AUDIO_TYPES, { category: "primary", defaultOrder: 10, defaultVisible: true }),
+  ...nodePlacements("audio-speed", AUDIO_TYPES, { category: "primary", defaultOrder: 11, defaultVisible: true }),
+  ...nodePlacements("node-quick-templates", IMAGE_VIDEO_TYPES, { category: "primary", defaultOrder: 22, defaultVisible: true }),
+  ...nodePlacements("node-creation-menu", IMAGE_VIDEO_TYPES, { category: "primary", defaultOrder: 23, defaultVisible: true }),
+  ...nodePlacements("asset-star", IMAGE_VIDEO_TYPES, { category: "primary", defaultOrder: 30, defaultVisible: true }),
+  ...nodePlacements("media-download", [NODE_TYPE.IMAGE, NODE_TYPE.VIDEO, NODE_TYPE.AUDIO, NODE_TYPE.TEXT], {
+    category: "primary",
+    defaultOrder: 31,
+    defaultVisible: true,
+  }),
+  ...nodePlacements("media-fullscreen", IMAGE_VIDEO_TYPES, { category: "primary", defaultOrder: 32, defaultVisible: true }),
+  ...nodePlacements("text-copy", TEXT_TYPES, { category: "primary", defaultOrder: 10, defaultVisible: true }),
+  ...nodePlacements("group-color", GROUP_TYPES, { category: "primary", defaultOrder: 10, defaultVisible: true }),
+  ...nodePlacements("group-toggle", GROUP_TYPES, {
+    category: "primary",
+    defaultOrder: 12,
+    defaultVisible: true,
+    displayLabelKey: "common.ungroup",
+  }),
+  ...nodePlacements("layout", GROUP_TYPES, {
+    category: "primary",
+    defaultOrder: 11,
+    defaultVisible: true,
+    displayLabelKey: "common.layout",
+  }),
 ];

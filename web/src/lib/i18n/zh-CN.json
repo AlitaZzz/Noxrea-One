@@ -149,7 +149,7 @@
     "tidy": "整理画布",
     "toolbar": {
       "customize": "自定义工具栏",
-      "customizeDescription": "调整各工具栏与菜单的显示顺序和显隐（仅保存在本设备）",
+      "customizeDescription": "拖放调整各工具栏与菜单的显示顺序和显隐（仅保存在本设备）",
       "control": {
         "minimap": "小地图",
         "snap": "吸附",
@@ -157,30 +157,13 @@
       },
       "quickTemplates": "快捷模板",
       "reset": "恢复默认",
-      "moveUp": "上移",
-      "moveDown": "下移",
+      "dragHandle": "拖动排序",
       "toggleVisibility": "显示或隐藏",
       "partition": {
         "primary": "主按钮",
         "more": "更多菜单",
         "node": "节点右键菜单",
         "canvas": "画布右键菜单"
-      },
-      "category": {
-        "ai": "AI",
-        "clipboard": "剪贴板",
-        "danger": "危险操作",
-        "edit": "编辑",
-        "export": "导出",
-        "history": "历史",
-        "info": "信息",
-        "more": "更多",
-        "primary": "主要",
-        "selection": "选区",
-        "settings": "设置",
-        "upload": "上传",
-        "view": "视图",
-        "zoom": "缩放"
       },
       "surface": {
         "nodeToolbar": "节点工具条",

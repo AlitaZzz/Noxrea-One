@@ -3,13 +3,17 @@
  */
 import type { ComponentType, ReactNode } from "react";
 
-import type {
-  CanvasCommandContext,
-  CanvasCommandControlProps,
-  CanvasCommandDefinition,
-  CanvasCommandMenuItem,
-  CanvasSurface,
-  CanvasToolPlacement,
+import {
+  type CanvasCommandContext,
+  type CanvasCommandControlProps,
+  type CanvasCommandDefinition,
+  type CanvasCommandMenuItem,
+  type CanvasSurface,
+  type CanvasToolPlacement,
+  placementKey,
+  placementPartition,
+  placementScope,
+  toolbarScope,
 } from "./command-definition";
 import { CANVAS_CONTROL_COMMANDS, CANVAS_CONTROL_PLACEMENTS } from "./definitions/CanvasControlCommands";
 import {
@@ -49,17 +53,22 @@ for (const command of COMMAND_LIST) {
 }
 
 const placementByKey = new Map<string, CanvasToolPlacement>();
+const placementScopeSet = new Set<string>();
 for (const placement of PLACEMENT_LIST) {
   if (!commandById.has(placement.command)) {
     throw new Error(`Canvas placement ${placement.surface}:${placement.command} references unknown command`);
   }
-  const key = placement.placementId ?? `${placement.surface}:${placement.command}`;
+  if (placement.surface === "node-toolbar" && !placement.nodeType) {
+    throw new Error(`Node toolbar placement ${placement.command} requires nodeType scope`);
+  }
+  const key = placementKey(placement);
   if (placementByKey.has(key)) {
     throw new Error(`Duplicate canvas placement key: ${key}`);
   }
   placementByKey.set(key, placement);
+  placementScopeSet.add(placementScope(placement));
 }
-setRegisteredPlacementKeys(placementByKey.keys());
+setRegisteredPlacementKeys(placementByKey.keys(), placementScopeSet);
 
 export interface ResolvedTool {
   key: string;
@@ -83,24 +92,22 @@ export function getPlacementsForSurface(surface: CanvasSurface): CanvasToolPlace
   return PLACEMENT_LIST.filter((placement) => placement.surface === surface);
 }
 
-/**
- * 解析某界面当前应渲染的命令（按偏好隐藏 / 排序、按上下文适用与 scope 过滤）。
- * category 相同的相邻项为一组，渲染器在 category 变化处插入分隔符。
- */
-export function resolveSurface(surface: CanvasSurface, ctx: CanvasCommandContext): ResolvedTool[] {
-  const all = getPlacementsForSurface(surface);
-  const ordered = resolveOrderedPlacements(all, surface);
+function resolvePartition(
+  scope: string,
+  placements: readonly CanvasToolPlacement[],
+  ctx: CanvasCommandContext,
+): ResolvedTool[] {
+  const ordered = resolveOrderedPlacements(placements, scope);
   const resolved: ResolvedTool[] = [];
   for (const placement of ordered) {
-    if (placement.scope && placement.scope !== ctx.menuKind) continue;
-    if (isPlacementHidden(surface, placement)) continue;
+    if (isPlacementHidden(scope, placement)) continue;
     const command = commandById.get(placement.command);
     if (!command) continue;
     if (command.applicable && !command.applicable(ctx)) continue;
     const disabled = command.disabled?.(ctx) ?? false;
     const label = command.label ? command.label(ctx) : ctx.t(command.labelKey ?? command.id);
     resolved.push({
-      key: placement.placementId ?? `${surface}:${placement.command}`,
+      key: placementKey(placement),
       placement,
       command,
       label,
@@ -114,6 +121,39 @@ export function resolveSurface(surface: CanvasSurface, ctx: CanvasCommandContext
     });
   }
   return resolved;
+}
+
+/**
+ * 解析某界面当前应渲染的命令（按偏好隐藏 / 排序、按上下文适用与 scope 过滤）。
+ * 节点工具条按节点类型分区；多选工具条按主按钮 / 更多分区；右键菜单按画布 / 节点分区；
+ * category 相同的相邻项为一组，渲染器在 category 变化处插入分隔符。
+ */
+export function resolveSurface(surface: CanvasSurface, ctx: CanvasCommandContext): ResolvedTool[] {
+  const all = getPlacementsForSurface(surface);
+  switch (surface) {
+    case "node-toolbar": {
+      const nodeType = ctx.nodeType ?? "";
+      const placements = all.filter((placement) => placement.nodeType === nodeType);
+      return resolvePartition(toolbarScope(surface, nodeType), placements, ctx);
+    }
+    case "selection-toolbar": {
+      const partitions = ["primary", "more"] as const;
+      return partitions.flatMap((partition) =>
+        resolvePartition(
+          toolbarScope(surface, partition),
+          all.filter((placement) => placementPartition(surface, placement) === partition),
+          ctx,
+        ),
+      );
+    }
+    case "context-menu": {
+      const partition = ctx.menuKind ?? "canvas";
+      const placements = all.filter((placement) => placement.scope === ctx.menuKind);
+      return resolvePartition(toolbarScope(surface, partition), placements, ctx);
+    }
+    case "canvas-controls":
+      return resolvePartition(toolbarScope(surface, "all"), all, ctx);
+  }
 }
 
 /** 测试 / 自定义对话框用：命令展示名（不依赖具体上下文）。 */

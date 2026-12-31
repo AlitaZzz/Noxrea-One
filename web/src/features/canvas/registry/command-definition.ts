@@ -152,19 +152,50 @@ export interface CanvasCommandDefinition {
 export interface CanvasToolPlacement {
   surface: CanvasSurface;
   command: string;
-  /** 偏好 key：缺省 `${surface}:${command}`；同命令同界面多位置时必须显式提供 */
+  /** 偏好 key：缺省 `${surface}:${command}`（node-toolbar 含 nodeType）；同命令同界面多位置时必须显式提供 */
   placementId?: string;
   category: string;
   defaultOrder: number;
   defaultVisible: boolean;
+  /** node-toolbar 作用域：该 placement 属于哪个节点类型；每个节点类型独立配置 */
+  nodeType?: string;
   /** context-menu 界面局部范围：create / canvas / node */
   scope?: ContextMenuKind;
   /** 必需入口（不可隐藏）：自定义工具栏入口使用 */
   required?: boolean;
+  /** 是否进入自定义工具栏与偏好体系；瞬态状态控件为 false（默认 true） */
+  customizable?: boolean;
   /** 自定义工具栏中的展示文案覆盖（命令文案随上下文变化时使用） */
   displayLabelKey?: string;
 }
 
+/** 界面内的偏好分区：节点类型 / 多选主与更多 / 右键画布与节点 / 控制条整体。 */
+export function placementPartition(surface: CanvasSurface, placement: CanvasToolPlacement): string {
+  switch (surface) {
+    case "node-toolbar":
+      return placement.nodeType ?? "";
+    case "selection-toolbar":
+      return placement.category === "more" ? "more" : "primary";
+    case "context-menu":
+      return placement.scope ?? "canvas";
+    case "canvas-controls":
+      return "all";
+  }
+}
+
+/** 偏好存储分区 key：node-toolbar / selection-toolbar / context-menu 按上下文隔离，控制条单分区。 */
+export function toolbarScope(surface: CanvasSurface, partition: string): string {
+  return surface === "canvas-controls" ? "canvas-controls" : `${surface}:${partition}`;
+}
+
+export function placementScope(placement: CanvasToolPlacement): string {
+  return toolbarScope(placement.surface, placementPartition(placement.surface, placement));
+}
+
 export function placementKey(placement: CanvasToolPlacement): string {
-  return placement.placementId ?? `${placement.surface}:${placement.command}`;
+  if (placement.placementId) return placement.placementId;
+  if (placement.surface === "node-toolbar" && placement.nodeType) {
+    return `${placement.surface}:${placement.nodeType}:${placement.command}`;
+  }
+  return `${placement.surface}:${placement.command}`;
 }

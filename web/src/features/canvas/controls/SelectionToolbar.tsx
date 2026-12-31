@@ -156,6 +156,7 @@ export const SelectionToolbar = memo(function SelectionToolbar({
   const tools = resolveSurface("selection-toolbar", ctx);
   const primary = tools.filter((tool) => tool.placement.category !== "more");
   const more = tools.filter((tool) => tool.placement.category === "more");
+  if (primary.length === 0 && more.length === 0) return null;
 
   const renderPrimary = (tool: ResolvedTool) => {
     if (tool.children) {

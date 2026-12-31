@@ -87,6 +87,10 @@ const { dispatchNodeAction, groupOpsMocks, canvasState, promptState, defaultCata
   };
 });
 
+vi.mock("@xyflow/react", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@xyflow/react")>(),
+  NodeToolbar: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
+}));
 vi.mock("react-i18next", async (importOriginal) => ({
   ...await importOriginal<typeof import("react-i18next")>(),
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: "en" } }),

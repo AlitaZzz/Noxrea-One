@@ -4,7 +4,7 @@
  */
 import { useSyncExternalStore } from "react";
 
-import { type CanvasSurface, type CanvasToolPlacement,placementKey } from "./command-definition";
+import { type CanvasToolPlacement, placementKey } from "./command-definition";
 
 export const TOOL_PREFS_STORAGE_KEY = "noxrea-canvas-toolbar-prefs";
 const PREFS_VERSION = 1;
@@ -18,7 +18,8 @@ export interface SurfacePrefs {
 
 export interface ToolPrefsState {
   version: number;
-  surfaces: Partial<Record<CanvasSurface, SurfacePrefs>>;
+  /** key 为偏好分区 scope（见 command-definition 的 toolbarScope）；node-toolbar 按节点类型隔离 */
+  surfaces: Partial<Record<string, SurfacePrefs>>;
 }
 
 type Listener = () => void;
@@ -26,9 +27,15 @@ const listeners = new Set<Listener>();
 let state: ToolPrefsState = loadPrefs();
 /** 已注册 placement key 白名单：registry 初始化时注入；null 表示尚未注册（加载阶段不过滤） */
 let registeredKeys: ReadonlySet<string> | null = null;
+/** 已注册偏好分区 scope 白名单：用于清理旧版 / 已删除分区 */
+let registeredScopes: ReadonlySet<string> | null = null;
 
 function knownKey(key: string): boolean {
   return registeredKeys === null || registeredKeys.has(key);
+}
+
+function knownScope(scope: string): boolean {
+  return registeredScopes === null || registeredScopes.has(scope);
 }
 
 function emptyPrefs(): ToolPrefsState {
@@ -50,13 +57,18 @@ function sanitizeSurface(value: unknown): SurfacePrefs | null {
   return { order: [...new Set(order)], hidden, shown };
 }
 
-/** registry 初始化完成后注入白名单，并清理本地已持久化的未知 / 已删除 placement key。 */
-export function setRegisteredPlacementKeys(keys: Iterable<string>): void {
+/** registry 初始化完成后注入白名单，并清理本地已持久化的未知 placement / 旧分区偏好。 */
+export function setRegisteredPlacementKeys(keys: Iterable<string>, scopes: Iterable<string>): void {
   registeredKeys = new Set(keys);
+  registeredScopes = new Set(scopes);
   const surfaces: ToolPrefsState["surfaces"] = {};
   let changed = false;
-  for (const [surface, prefs] of Object.entries(state.surfaces)) {
+  for (const [scope, prefs] of Object.entries(state.surfaces)) {
     if (!prefs) continue;
+    if (!knownScope(scope)) {
+      changed = true;
+      continue;
+    }
     const filtered: SurfacePrefs = {
       order: prefs.order.filter(knownKey),
       hidden: prefs.hidden.filter(knownKey),
@@ -70,7 +82,7 @@ export function setRegisteredPlacementKeys(keys: Iterable<string>): void {
       changed = true;
     }
     if (filtered.order.length > 0 || filtered.hidden.length > 0 || filtered.shown.length > 0) {
-      surfaces[surface as CanvasSurface] = filtered;
+      surfaces[scope] = filtered;
     } else if (
       prefs.order.length > 0 ||
       prefs.hidden.length > 0 ||
@@ -92,9 +104,9 @@ function sanitizePrefs(value: unknown): ToolPrefsState {
     return emptyPrefs();
   }
   const surfaces: ToolPrefsState["surfaces"] = {};
-  for (const [surface, valueOfSurface] of Object.entries(raw.surfaces as Record<string, unknown>)) {
-    const parsed = sanitizeSurface(valueOfSurface);
-    if (parsed) surfaces[surface as CanvasSurface] = parsed;
+  for (const [scope, valueOfScope] of Object.entries(raw.surfaces as Record<string, unknown>)) {
+    const parsed = sanitizeSurface(valueOfScope);
+    if (parsed) surfaces[scope] = parsed;
   }
   return { version: PREFS_VERSION, surfaces };
 }
@@ -140,22 +152,22 @@ export function useToolPrefs(): ToolPrefsState {
   return useSyncExternalStore(subscribeToolPrefs, getToolPrefs, getToolPrefs);
 }
 
-function updateSurface(surface: CanvasSurface, updater: (current: SurfacePrefs) => SurfacePrefs): void {
-  const current = state.surfaces[surface] ?? { order: [], hidden: [], shown: [] };
+function updateScope(scope: string, updater: (current: SurfacePrefs) => SurfacePrefs): void {
+  const current = state.surfaces[scope] ?? { order: [], hidden: [], shown: [] };
   emit({
     version: PREFS_VERSION,
-    surfaces: { ...state.surfaces, [surface]: updater(current) },
+    surfaces: { ...state.surfaces, [scope]: updater(current) },
   });
 }
 
-/** 当前界面生效顺序（已注册的可见 / 隐藏键）；隐藏由 resolveSurface 应用。 */
-export function setSurfaceOrder(surface: CanvasSurface, order: string[]): void {
-  updateSurface(surface, (current) => ({ ...current, order: order.filter(knownKey) }));
+/** 当前分区生效顺序（已注册的可见 / 隐藏键）；隐藏由 resolveSurface 应用。 */
+export function setSurfaceOrder(scope: string, order: string[]): void {
+  updateScope(scope, (current) => ({ ...current, order: order.filter(knownKey) }));
 }
 
-export function setPlacementHidden(surface: CanvasSurface, key: string, hidden: boolean): void {
+export function setPlacementHidden(scope: string, key: string, hidden: boolean): void {
   if (!knownKey(key)) return;
-  updateSurface(surface, (current) => {
+  updateScope(scope, (current) => {
     const nextHidden = new Set(current.hidden);
     const nextShown = new Set(current.shown);
     if (hidden) {
@@ -169,18 +181,18 @@ export function setPlacementHidden(surface: CanvasSurface, key: string, hidden: 
   });
 }
 
-export function resetSurfacePrefs(surface: CanvasSurface): void {
+export function resetSurfacePrefs(scope: string): void {
   const next = { ...state.surfaces };
-  delete next[surface];
+  delete next[scope];
   emit({ version: PREFS_VERSION, surfaces: next });
 }
 
-/** 解析给定界面全部 placement 的生效顺序（含隐藏项；未知 key 忽略，新项按默认顺序补入）。 */
+/** 解析给定分区全部 placement 的生效顺序（含隐藏项；未知 key 忽略，新项按默认顺序补入）。 */
 export function resolveOrderedPlacements(
   placements: readonly CanvasToolPlacement[],
-  surface: CanvasSurface,
+  scope: string,
 ): CanvasToolPlacement[] {
-  const prefs = state.surfaces[surface];
+  const prefs = state.surfaces[scope];
   const byKey = new Map(placements.map((placement) => [placementKey(placement), placement]));
   const ordered: CanvasToolPlacement[] = [];
   const seen = new Set<string>();
@@ -204,9 +216,9 @@ export function resolveOrderedPlacements(
   return ordered;
 }
 
-export function isPlacementHidden(surface: CanvasSurface, placement: CanvasToolPlacement): boolean {
-  if (placement.required) return false;
-  const prefs = state.surfaces[surface];
+export function isPlacementHidden(scope: string, placement: CanvasToolPlacement): boolean {
+  if (placement.required || placement.customizable === false) return false;
+  const prefs = state.surfaces[scope];
   const key = placementKey(placement);
   if (prefs?.hidden.includes(key)) return true;
   if (prefs?.shown.includes(key)) return false;
