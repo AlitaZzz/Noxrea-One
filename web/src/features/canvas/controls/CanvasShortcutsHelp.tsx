@@ -28,13 +28,14 @@ function useShortcutGroups(): ShortcutGroup[] {
         { keys: modKey("="), desc: t("shortcuts.desc.zoomin") },
         { keys: modKey("-"), desc: t("shortcuts.desc.zoomout") },
         { keys: modKey("0"), desc: t("shortcuts.desc.reset") },
-        { keys: t("shortcuts.key.scroll"), desc: t("shortcuts.desc.scroll") },
+        { keys: modKey(t("shortcuts.key.scroll")), desc: t("shortcuts.desc.scroll") },
       ],
     },
     {
       key: "pan",
       title: t("shortcuts.pan"),
       items: [
+        { keys: t("shortcuts.key.scroll"), desc: t("shortcuts.desc.pan") },
         { keys: t("shortcuts.key.spaceDrag"), desc: t("shortcuts.desc.pan") },
         { keys: t("shortcuts.key.middleDrag"), desc: t("shortcuts.desc.pan") },
       ],
