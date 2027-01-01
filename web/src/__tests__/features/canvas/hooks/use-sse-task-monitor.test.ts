@@ -42,8 +42,8 @@ import {
   type GenerationNoticeTask,
   subscribeGenerationTaskSuccess,
 } from "@/features/canvas/notifications/generation-completion-tracker";
-import { registerPreGenEntry } from "@/features/canvas/shared/pre-gen-history";
 import { redoAction, undoAction } from "@/features/canvas/shared/canvas-edit-actions";
+import { registerPreGenEntry } from "@/features/canvas/shared/pre-gen-history";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import {
   beginHistoryTransaction,
