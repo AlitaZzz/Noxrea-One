@@ -461,3 +461,5 @@ LOD 上线后，低缩放全节点可见时的拖动仍在两处产生与图片�
 
 - 2026-11-03：`CanvasMediaLoadingProvider` 的 viewport context 改为 `useMemo` 稳定身份（已提交并推送 `247d6515`）。此前内联对象在每次 Provider 渲染时都是新身份，选中写入触发的 `InfiniteCanvas` 子树重渲染会向所有图片节点的 LOD hook 下发新 context，绕过 `memoCanvasNode` 全量重渲染；属框选手势增量的一部分（见 `canvas-marquee-gesture-session.md` 当前状态）。未验证：真实页面手感与生产构建 trace 复测。
 - 2026-12-19 验收复跑：web 全量测试 99 文件 / 1487 用例通过（单 worker），根项目 typecheck 与 lint 通过（0 error / 9 warning）。预览 `mtjjlqurx1qj8f` 刷新后 32 个 `<img>` 均 `complete && naturalWidth > 0`、失败占位为 0；30 条托管派生图资源计时中每个签名 URL 仅 1 条，未观察到同一 URL 重复请求（S3 签名 URL 每次描述不同，不能据此跨刷新比较字节数）。本轮未重新执行真实桶旧缓存清理、服务端容量压测与部署/CDN 完整 URL 缓存验证（前两项分别涉及破坏性操作与容量环境，第三项需要部署配置），状态保持「已确认」。
+
+- 2027-01-01 预览复测（`mtjjlqurx1qj8f`，视口缩放 0.1）：画布 199 节点、39 张图片节点 `<img>` 全部加载成功、失败占位 0；图片节点请求 `_cache/v2/64/…` 档位（21 条），视频海报维持 `_cache/v2/1280/…`（18 条），非 LOD 源图 1 条；无新增控制台错误。部署环境容量压测、CDN/反代完整查询串缓存、真实 local/S3 旧缓存清理、4× CPU throttle 与导出/标注/裁剪人工走查仍未执行，状态保持「已确认」。

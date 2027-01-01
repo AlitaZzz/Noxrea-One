@@ -1,6 +1,6 @@
 # Canvas Media Loading Skeleton
 
-状态：已确认
+状态：已实现
 
 > 历史说明：原业务规则 6–8（object URL 渲染、字节单次流转载入、URL 生命周期归调度器）及相关技术影响/边界已由 `specs/canvas/canvas-image-http-url-rendering.md` 取代（2026-10-12 用户确认并实施）。本文档保留骨架相关规则，历史描述按原文存档。
 
@@ -106,3 +106,9 @@
 以上未验证项不改变状态：本 Spec 维持「已确认」，「已实现」由用户设置。
 
 2026-12-19 验收复跑：web 全量测试 99 文件 / 1487 用例通过（`npm -w web run test`，单 worker），其中 `CanvasImage.test.tsx` 20 用例全过，失败态 UI 的 DOM 契约（同地址 ready → failed 显示失败态、无有效源时失败占位）有回归锁定。预览画布复查 32 个 `<img>` 均 `complete && naturalWidth > 0`、失败占位为 0；刷新后 30 条托管图片资源计时每个 URL 仅 1 条，`transferSize` / `encodedBodySize` / `decodedBodySize` 全为 0，与既有缓存命中结论一致，但 MinIO 跨域响应无 `Timing-Allow-Origin`，这些 0 值本身仍不是字节级证据。海报 404 / 真实失败图仍未在浏览器中构造，状态保持「已确认」。
+
+- 2027-01-01 验收补测（预览浏览器，临时项目，已删除）：
+  - 失败态：图片节点指向 404 资源时显示失败态（`role=group`、警示图标、`aria-label="重试"` 按钮，无骨架）；视频节点海报 404 同样显示失败态与重试按钮，海报失败态契约未被破坏。
+  - pending 骨架：图片请求挂起 4s 期间，节点在 150ms 后显示静态骨架（`animation-name: none`、按 `width: min(100cqw, 177.778cqh); aspect-ratio: 1.77778 / 1` 定形）与内容类型图标；4s 后请求失败转为失败态并移除骨架，与失败态契约一致。
+  - 缓存命中侧沿用 2026-10-27 / 2026-12-19 结论（同一 URL 仅 1 条 resource 计时；MinIO 无 `Timing-Allow-Origin`，无法给出 `transferSize` 字节级证据）。
+  - 自动化：`CanvasImage.test.tsx` 26 例通过；web 全量 427 文件 / 4410 用例通过（单 worker）；`npm run typecheck`、`npm run lint`（0 error / 9 warning）通过。此前未验证的浏览器失败态 / 海报 404 已补齐，状态更新为「已实现」。

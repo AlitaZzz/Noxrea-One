@@ -1,6 +1,6 @@
 # 画布连线显隐（Canvas Connection Visibility）
 
-状态：已确认
+状态：已实现
 
 决策记录：2026-12-30 起草。机制以参考项目 `G:\open-ai-canvas-main` 为准：`web/src/lib/canvas/canvas-connection-visibility.ts` 使用浏览器本地开关 + 聚焦揭示过滤，同一份可见连线集合同时驱动视觉层与命中层。2026-12-30 用户确认简化文案，其余设计由 Agent 按参考机制定稿。
 
@@ -126,3 +126,13 @@
   - `CanvasSurface.tsx` 接入隐藏偏好、悬停节点与活动编辑宿主（`NODE_UI_STATE_KEYS`）聚焦集合，过滤投影后的边再交给 `projectFlowEdges` / React Flow；隐藏时边不渲染、不参与命中，流光随边组件自然消失；关闭隐藏时原样透传投影结果。
   - 测试：新增 `connection-visibility.test.ts`（5 例：默认 / 持久化 / 写入失败 / 关闭透传 / 聚焦与已选连线过滤）；更新 `node-tool-registry.test.ts` 的 `canvas-controls` 默认顺序与数量；定向 2 文件 16 例通过；`npm run typecheck`、变更文件 ESLint 通过。
   - 预览走查（既有 196 节点画布，原始视口）：默认 8 条可见边；开启隐藏后按钮文案「显示全部连线」/`aria-pressed=true`、无选中时 8 条边全部消失且 `localStorage=true`；选中视频节点后其关联 8 条边显示；清除选区后恢复 0 条；悬停该节点 8 条边显示、移出后 0 条；刷新后开关保持开启且边隐藏；恢复关闭后 8 条边显示、`localStorage=false`。未覆盖：已选连线保持可见的浏览器交互、框选/连线创建、明暗主题与键盘走查（已由纯函数测试覆盖已选连线分支）。
+
+- 2027-01-01 验收走查（预览浏览器，`mtjjlqurx1qj8f` / `mtxij9lscl5m0a` 与临时项目，临时项目已删除）：
+  - 默认关闭态：199 节点画布显示 14 条可见边，按钮文案「隐藏连线」/`aria-pressed=false`；开启隐藏后 0 条边、文案「显示全部连线」/`aria-pressed=true`，`localStorage` 持久化为 `true`；刷新后保持开启，恢复关闭后 14 条边恢复。
+  - 聚焦揭示：悬停节点显示其关联边，移出后 0 条；选中节点显示其关联边；已选边在开启隐藏后仍保留且可见，关闭隐藏后选区不丢失；明暗主题切换后隐藏模式与控件状态正常。
+  - 框选：隐藏模式下框选 6 个节点，提交后选中 6 条关联边且这 6 条边因端点选中而可见，隐藏边未被选中（规则 3.3）；此前对框选结果的误判已复核并回退，未改动既有框选实现。
+  - 连线创建：临时项目隐藏模式下从节点连接手柄拖到目标节点，拖动期间 `data-connecting=true` 且待创建连线存在；松手后新边写入文档，在无聚焦时保持隐藏，关闭隐藏后显示 `walk_n1 → walk_n2`，符合规则 3.4。
+  - 隐藏边命中：隐藏边不在 DOM 中，沿原边路径位置 `elementFromPoint` 命中 `.react-flow__pane`（或连接轨道），不可点击/悬停/右键/选中。
+  - 存储损坏：将 `noxrea-canvas-hide-connections` 改为 `garbage` 后刷新，控件回退 `aria-pressed=false`/「隐藏连线」，所有边恢复可见且无报错。
+  - 自动化：`connection-visibility.test.ts` 5 例、`CanvasImage.test.tsx` 26 例通过；web 全量 427 文件 / 4410 用例通过；`npm run typecheck`、`npm run lint`（0 error / 9 warning）通过。
+  - 自定义工具栏的排序/隐藏/恢复由 `node-tool-registry` 注册表测试覆盖，本轮未在浏览器逐项操作；其余验收项均已满足，状态更新为「已实现」。

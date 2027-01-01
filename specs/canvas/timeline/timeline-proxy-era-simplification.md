@@ -193,3 +193,5 @@
 - 相关 Spec 条款已按第 9 节修订；复查又清理了架构图、异常边界与帧率文档中仍以现在时描述 anchor/预填/预滚的残留表述（架构图媒体池/调度器/缓存层、页面隐藏与超长视频边界、回填风险项、代理变体隔离、粗帧定义与远跳非目标）。`timeline-backward-prefill.md` 已加历史说明，状态仍为「已实现」，待本 Spec 验收通过后由用户确认改为「已废弃」。
 - 2026-12-19 验收复跑：时间线/音频相关 web 测试 99 文件 / 1487 用例通过（单 worker），根项目 typecheck 与 lint 通过（0 error / 9 warning）。预览 `mtjjlqurx1qj8f` 打开时间线编辑器后，对 ruler 做 4 次分区拖动与 24 次快速合成定位，时间显示依次变化至 `00:17:04` / `00:49:09` / `01:21:15` / `02:19:04`，脚本采样 p50 63.0ms / p95 102.8ms / max 161.9ms；该数值含脚本等待且无 A/B 基线，不能替代第 8 节 p95 验收。代码核对：暂停代理窗口 4 源、播放窗口 8 源，`SourceStore` LRU 淘汰计入 `source.evict`，`session-worker` 超过 4 个活跃源时淘汰空闲源；未构造第 5 源做浏览器日志复验。400 片段、多视频轨、真实失败代理、无代理 500 拦截、Worker 直接计数与真人拖动手感仍未覆盖，`timeline-backward-prefill.md` 继续维持「已实现」。
 - 实现完成并按第 8 节验收通过后，才可由用户将状态改为「已实现」；实现已随 `7f33fac5` 提交并推送，尚未完成验收。
+
+- 2027-01-01 预览复跑（`mtxij9lscl5m0a` 时间线节点 `l-GjnXCs2faP8Pi`）：拖动与 8 次快速定位正常，关闭后 dispose 快照无 `anchor.*` / `prefill.*` / `preview.preRoll.*` / `memory.anchor*` 键；`preview.coarse.request=3` / `present=1`、`frame.path.seek=4` / `iterate=3` / `ring=1` / `current=1`，控制台无新增错误。A/B 上屏 p95、400 片段项目、多视频轨、真实失败源与 500 拦截、Worker 数直接计数及真人拖动手感仍未复测，状态保持「已确认」。
