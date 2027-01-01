@@ -5,9 +5,10 @@
  * - 选中 / 查看节点不得修改节点数据，归一化只在数据层执行：
  *   写入入口（writeGenSettings）与画布级目录 / 连线变化时统一处理；
  * - 只纠正「已持久化的非法值」，不为未持久化的字段物化默认值
- *   （空 modelKey / videoMode 由展示与提交侧按同一回退链解析，写回会固化用户偏好）；
+ *   （modelKey 在创建 / 归一化边界物化为具体模型并写回节点，提交与展示只读节点值；
+ *   videoMode 仍由展示与提交侧按回退链解析）；
  * - 规则：
- *   悬空 modelKey → 回退链；字段值不属当前选项 schema options → 字段默认值；
+ *   空 / 悬空 modelKey → 回退链并写回节点；字段值不属当前选项 schema options → 字段默认值；
  *   数值字段越界夹取、非有限数字回退默认值；开关字段非布尔回退默认值；
  *   非法 videoMode → 当前素材可用的视频模式
  *   （无可用模式时不写破坏值，由界面提示并禁用生成）；
@@ -88,10 +89,11 @@ export function normalizeGenSettings(
     ensureClone();
     next[key] = value;
   };
-  // 1. 悬空 modelKey：仅纠正已持久化且失效的值；空值不写（展示层回退，不固化偏好）
+  // 1. modelKey：空值或失效值都物化为回退链解析出的具体模型并写回节点（单一事实源）
   const persistedKey = typeof next.modelKey === "string" ? next.modelKey : "";
-  if (persistedKey && !models.some((m) => m.value === persistedKey)) {
-    assign("modelKey", resolveModelKey(undefined, kind, models));
+  if (!persistedKey || !models.some((m) => m.value === persistedKey)) {
+    const resolved = resolveModelKey(undefined, kind, models);
+    if (resolved) assign("modelKey", resolved);
   }
 
   const effectiveModelKey = (value: Record<string, unknown>) =>
@@ -142,6 +144,14 @@ export function normalizeGenSettings(
       const resolved = resolveDisplayVideoMode(entry.videoModes, persistedMode, counts);
       if (resolved !== null) assign("videoMode", resolved);
     }
+  }
+
+  // 3.1 文本思考档位：非法 / 当前模型不支持的持久化档位回 auto
+  if (kind === "text" && entry && next.thinkingLevel !== undefined) {
+    const levels = entry.textCapabilities?.thinking.levels ?? [];
+    const current = next.thinkingLevel;
+    const valid = current === "auto" || (typeof current === "string" && (levels as readonly string[]).includes(current));
+    if (!valid) assign("thinkingLevel", "auto");
   }
 
   // 4. 空节点占位框：未设置 ratio 时跟随当前模型默认比例（与建节点工厂同一规则）。

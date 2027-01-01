@@ -15,6 +15,7 @@ import type {
   ChannelCapability,
   ParamSchema,
   PublicModelCatalogEntry,
+  PublicTextCapabilities,
   VideoModes,
 } from "@leosa/shared/channels";
 
@@ -31,6 +32,7 @@ export interface CatalogModelOption {
   tags: string[];
   schema: ParamSchema;
   videoModes: VideoModes | null;
+  textCapabilities: PublicTextCapabilities | null;
 }
 
 /** 提取某能力的可用前台选项（按 optionId 去重，保持目录顺序）。 */
@@ -55,14 +57,36 @@ export function modelsForCapability(
         tags: option.tags,
         schema: option.schema,
         videoModes: option.videoModes,
+        textCapabilities: option.textCapabilities,
       });
     }
   }
   return options;
 }
 
+export interface ModelInputCapabilityLabels {
+  image: string;
+  video: string;
+  audio: string;
+}
+
+function inputCapabilityTags(
+  caps: PublicTextCapabilities | null,
+  labels?: ModelInputCapabilityLabels,
+): string[] {
+  if (!caps || !labels) return [];
+  const tags: string[] = [];
+  if (caps.input.images.maxImages > 0) tags.push(`${labels.image} ≤${caps.input.images.maxImages}`);
+  if (caps.input.videos.maxVideos > 0) tags.push(`${labels.video} ≤${caps.input.videos.maxVideos}`);
+  if (caps.input.audios.maxAudios > 0) tags.push(`${labels.audio} ≤${caps.input.audios.maxAudios}`);
+  return tags;
+}
+
 /** 把前台选项投影为共享 ModelSelector 的两级分组（一级对外模型，二级选项）。 */
-export function toModelSelectorGroups(options: readonly CatalogModelOption[]): ModelSelectorGroup[] {
+export function toModelSelectorGroups(
+  options: readonly CatalogModelOption[],
+  capabilityLabels?: ModelInputCapabilityLabels,
+): ModelSelectorGroup[] {
   const groups: ModelSelectorGroup[] = [];
   const byCode = new Map<string, { key: string; name: string; options: ModelSelectorOption[] }>();
   for (const option of options) {
@@ -76,7 +100,7 @@ export function toModelSelectorGroups(options: readonly CatalogModelOption[]): M
       value: option.value,
       name: option.optionName,
       description: option.description,
-      tags: option.tags,
+      tags: [...option.tags, ...inputCapabilityTags(option.textCapabilities, capabilityLabels)],
     });
   }
   return groups;

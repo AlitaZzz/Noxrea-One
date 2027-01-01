@@ -5,7 +5,7 @@
  */
 import { z } from "zod";
 
-import { PUBLIC_MODEL_CODE_MAX } from "@leosa/shared/channels";
+import { PUBLIC_MODEL_CODE_MAX, TEXT_THINKING_LEVELS } from "@leosa/shared/channels";
 import { fileRefSchema } from "@server/schemas/file-ref";
 
 const OPTION_ID_MAX = 128;
@@ -18,6 +18,7 @@ export const generateTaskSchema = z
     prompt: z.string().optional(),
     params: z.record(z.unknown()).optional(),
     videoMode: z.string().optional(),
+    thinkingLevel: z.enum(["auto", "deep", ...TEXT_THINKING_LEVELS]).optional(),
     refImages: z.array(fileRefSchema).optional(),
     refAudios: z.array(fileRefSchema).optional(),
     refVideos: z.array(fileRefSchema).optional(),

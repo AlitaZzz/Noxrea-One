@@ -6,6 +6,7 @@
 
 "use client";
 
+import { textCapabilitiesSatisfyInput } from "@leosa/shared/channels";
 import { memo, useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -28,6 +29,7 @@ import { recordLastModel } from "../shared/last-model";
 import MentionPrompt from "../shared/MentionPrompt";
 import { EMPTY_ORDER, mergeOrder, swapOrderItems, writeOrderPref } from "../shared/ref-order";
 import type { ReferenceItem } from "../shared/reference";
+import { ThinkingLevelSelect } from "../shared/ThinkingLevelSelect";
 import { cancelGeneration } from "./generation-cancel";
 import { GENERATION_PANEL_SURFACE_CLASS } from "./generation-panel-surface";
 import GenerationPanelActionBar from "./GenerationPanelActionBar";
@@ -65,9 +67,16 @@ const TextGenerationPanel = memo(function TextGenerationPanel({ nodeId, active }
   // 悬空选项 id 纠偏统一在数据层完成（writeGenSettings 写入口 + 画布级归一化），
   // 挂载面板不再写回节点数据；展示层仍由 resolveModelKey 回退。
 
-  // 上游引用（图片 / 文本）：文本节点参考区按规则 13 只接受图片与文本；
-  // 按内容订阅，位置变化（拖动提交、整理动画）不重渲染。
-  const { images: refImages, texts: upstreamTexts } = useNodeUpstreamRefs(nodeId, active);
+  // 上游引用（图片 / 视频 / 音频 / 文本）：按内容订阅，位置变化不重渲染。
+  const {
+    images: refImages,
+    videos: upstreamVideos,
+    audios: upstreamAudios,
+    texts: upstreamTexts,
+  } = useNodeUpstreamRefs(nodeId, active);
+  const textCaps = selected?.textCapabilities ?? null;
+  const inputCaps = textCaps?.input ?? null;
+  const levels = textCaps?.thinking.levels ?? [];
 
   // Button disabled state derived from persistent node.data.task_status
   const isGenerating = useNodeGenerating(nodeId, active);
@@ -81,20 +90,39 @@ const TextGenerationPanel = memo(function TextGenerationPanel({ nodeId, active }
     useGenerationPanelState(nodeId, active, invalidate);
 
   // 参考显示顺序：排序偏好（genSettings，唯一写者 = 拖拽排序事件）+ 连线实时列表，纯派生合并。
-  // 文本参考不可拖动，图片参考同类内拖放排序。
   const orderPref = genSettings?.refOrder ?? EMPTY_ORDER;
   const refOrder = useMemo(() => mergeOrder(orderPref, refImages), [orderPref, refImages]);
+  const videoOrderPref = genSettings?.refVideoOrder ?? EMPTY_ORDER;
+  const videoOrder = useMemo(
+    () => mergeOrder(videoOrderPref, upstreamVideos.map((item) => item.src)),
+    [videoOrderPref, upstreamVideos],
+  );
+  const audioOrderPref = genSettings?.refAudioOrder ?? EMPTY_ORDER;
+  const audioOrder = useMemo(
+    () => mergeOrder(audioOrderPref, upstreamAudios.map((item) => item.src)),
+    [audioOrderPref, upstreamAudios],
+  );
 
   // 最终 prompt = 上游文本内容（按连线顺序）+ 面板输入
   const finalPrompt = useMemo(() => {
     return [...upstreamTexts.map((t) => t.content), prompt.trim()].filter(Boolean).join("\n");
   }, [upstreamTexts, prompt]);
 
-  // 同类内拖放交换（图↔图）：事件驱动写入排序偏好并即时持久化
+  // 同类内拖放交换：事件驱动写入排序偏好并即时持久化
   const handleImageReorder = useCallback((dragged: string, target: string) => {
     const next = swapOrderItems(refOrder, dragged, target);
     if (next) writeOrderPref(nodeId, { refOrder: next });
   }, [refOrder, nodeId]);
+
+  const handleVideoReorder = useCallback((dragged: string, target: string) => {
+    const next = swapOrderItems(videoOrder, dragged, target);
+    if (next) writeOrderPref(nodeId, { refVideoOrder: next });
+  }, [videoOrder, nodeId]);
+
+  const handleAudioReorder = useCallback((dragged: string, target: string) => {
+    const next = swapOrderItems(audioOrder, dragged, target);
+    if (next) writeOrderPref(nodeId, { refAudioOrder: next });
+  }, [audioOrder, nodeId]);
 
   // 构建 @ 提及的参考列表：图片编号按 refOrder
   const references = useMemo<ReferenceItem[]>(() => {
@@ -105,20 +133,40 @@ const TextGenerationPanel = memo(function TextGenerationPanel({ nodeId, active }
     }));
   }, [refOrder]);
 
-  // 参考区分组（文本 → 图片）：只收集非空组，渲染时组间插竖线分隔。
+  // 参考区分组（文本 → 音频 → 图片 → 视频）：只收集非空组，渲染时组间插竖线分隔。
   const refGroups = buildGenerationRefGroups({
     nodeId,
     texts: upstreamTexts,
     isRefDragging,
     onRefDragStateChange: setIsRefDragging,
     image: { order: refOrder, onReorder: handleImageReorder },
+    video: { order: videoOrder, onReorder: handleVideoReorder },
+    audio: { order: audioOrder, onReorder: handleAudioReorder, items: upstreamAudios },
   });
 
-  /** 参考区添加：上传图片 -> 新建图片参考节点并自动连到当前生成节点 */
-  const handleRefUpload = useRefUpload(nodeId);
+  const uploadAccept = [
+    (inputCaps?.images.maxImages ?? 0) > 0 ? "image/*" : "",
+    (inputCaps?.videos.maxVideos ?? 0) > 0 ? "video/*" : "",
+    (inputCaps?.audios.maxAudios ?? 0) > 0 ? "audio/*" : "",
+  ].filter(Boolean).join(",");
+  const allowUpload = Boolean(selected) && uploadAccept.length > 0;
+  /** 参考区添加：上传素材 -> 新建参考节点并自动连到当前生成节点 */
+  const handleRefUpload = useRefUpload(nodeId, { accept: uploadAccept || "image/*" });
+
+  const refsBlocked = Boolean(selected) && !textCapabilitiesSatisfyInput(textCaps, {
+    images: refOrder.length,
+    videos: videoOrder.length,
+    audios: audioOrder.length,
+  });
+
+  const thinkingLevel = (() => {
+    const stored = genSettings?.thinkingLevel;
+    if (stored === "auto" || (typeof stored === "string" && (levels as readonly string[]).includes(stored))) return stored;
+    return "auto";
+  })();
 
   const handleGenerate = async () => {
-    if ((!prompt.trim() && upstreamTexts.length === 0) || !modelKey || !selected || isGenerating || submitting) return;
+    if ((!prompt.trim() && upstreamTexts.length === 0) || !modelKey || !selected || isGenerating || submitting || refsBlocked) return;
     flushPromptSave();
     const submitParamsSnapshot = submitParams();
     await runGeneration({
@@ -136,7 +184,10 @@ const TextGenerationPanel = memo(function TextGenerationPanel({ nodeId, active }
         optionId: selected.optionId,
         prompt: submittedPrompt.trim(),
         params: submitParamsSnapshot,
+        thinkingLevel,
         refImages: refOrder.length > 0 ? refOrder : undefined,
+        refVideos: videoOrder.length > 0 ? videoOrder : undefined,
+        refAudios: audioOrder.length > 0 ? audioOrder : undefined,
         nodeId,
       }),
     });
@@ -150,7 +201,7 @@ const TextGenerationPanel = memo(function TextGenerationPanel({ nodeId, active }
         <Card className={`${GENERATION_PANEL_SURFACE_CLASS} w-[580px]`}>
         {/* 参考区与操作区随面板显隐：隐藏时整组卸载（Radix 浮层随之关闭、
             参考卡片停止媒体订阅）；编辑器实例与内容常驻，重新可见时只挂这层 chrome */}
-        <GenerationRefChrome active={active} groups={refGroups} onUpload={handleRefUpload} />
+        <GenerationRefChrome active={active} groups={refGroups} onUpload={handleRefUpload} allowUpload={allowUpload} />
         <MentionPrompt
           nodeId={nodeId}
           active={active}
@@ -179,11 +230,17 @@ const TextGenerationPanel = memo(function TextGenerationPanel({ nodeId, active }
             values={fieldValues}
             onChange={setField}
           />
+          <ThinkingLevelSelect
+            levels={levels}
+            value={thinkingLevel}
+            onChange={(value) => writeGenSettings(nodeId, { thinkingLevel: value })}
+            ariaLabel={String(t("thinking.selectAria"))}
+          />
           <div className="flex-1" />
           <IconActionButton
             cancel={isGenerating || submitting}
-            disabled={!isGenerating && !submitting && (Boolean(timelineBlocked) || (!prompt.trim() && upstreamTexts.length === 0) || !modelKey || !selected)}
-            title={timelineBlocked ?? undefined}
+            disabled={!isGenerating && !submitting && (Boolean(timelineBlocked) || refsBlocked || (!prompt.trim() && upstreamTexts.length === 0) || !modelKey || !selected)}
+            title={timelineBlocked ?? (refsBlocked ? String(t("generation.refsUnsupported")) : undefined)}
             onClick={isGenerating || submitting ? handleCancel : handleGenerate}
           />
         </GenerationPanelActionBar>

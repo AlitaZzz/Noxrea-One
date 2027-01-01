@@ -22,7 +22,6 @@ import {
   normalizeExecutionConfig,
   normalizeSchemaParams,
   parseCustomParamField,
-  schemaFromPreset,
   validateChannelModelFields,
   validateCustomParamField,
   type ChannelModelWriteInput,
@@ -151,7 +150,6 @@ describe("本地自定义参数校验与归一化", () => {
     ["内置键 quality", { key: "quality" }, "custom_param.key_reserved"],
     ["内置键 videoMode", { key: "videoMode" }, "custom_param.key_reserved"],
     ["内置键 refImages", { key: "refImages" }, "custom_param.key_reserved"],
-    ["内置键 temperature", { key: "temperature" }, "custom_param.key_reserved"],
     ["结构保留名 model", { key: "model" }, "custom_param.key_reserved"],
     ["结构保留名 prompt", { key: "prompt" }, "custom_param.key_reserved"],
     ["结构保留名 messages", { key: "messages" }, "custom_param.key_reserved"],
@@ -169,10 +167,20 @@ describe("本地自定义参数校验与归一化", () => {
     ).toContain(code);
   });
 
-  it("允许蛇形与驼峰 key（output_format / reasoning_effort）", () => {
+  it("允许蛇形与驼峰 key（output_format / reasoning_effort）；已删除的文本规范键不再是保留名", () => {
     expect(codesOf(outputFormatField())).toEqual([]);
     expect(codesOf(reasoningEffortField())).toEqual([]);
     expect(codesOf({ ...reasoningEffortField(), key: "reasoningEffort" })).toEqual([]);
+    expect(codesOf({
+      key: "temperature",
+      labelZh: "温度",
+      labelEn: "Temperature",
+      type: "slider",
+      min: 0,
+      max: 2,
+      step: 0.1,
+      default: 0.7,
+    })).toEqual([]);
   });
 
   it("类型、标签校验", () => {
@@ -1049,7 +1057,7 @@ describe("前台交集与参数规范化（样例 A / B）", () => {
 
   it("构造模板与 normalizeExecutionConfig 不产生自定义字段映射", () => {
     const template = buildExecutionTemplate("openai-chat", "text", "deepseek-chat");
-    expect(template.mappings.map((m) => m.source)).toEqual(["temperature", "maxTokens", "stream"]);
+    expect(template.mappings).toEqual([]);
     const normalized = normalizeExecutionConfig({ version: 1 }, "text", "openai-chat", "deepseek-chat");
     expect(normalized.mappings.some((m) => m.source === "reasoning_effort")).toBe(false);
     const schema = textSchemaWith([reasoningEffortField()]);

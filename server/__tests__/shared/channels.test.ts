@@ -18,12 +18,20 @@ import {
   defaultChannelSchema,
   defaultProtocolForCapability,
   defaultRefDelivery,
+  defaultTextCapabilities,
   defaultVideoBranchKind,
   defaultVideoModes,
   executionTemplateLabel,
   inferCapabilityFromModelKey,
   intersectCapabilitySchema,
+  intersectTextCapabilities,
   intersectVideoModes,
+  buildTextRequestBody,
+  minTextInputBudget,
+  resolveTextThinkingLevel,
+  textInputBudget,
+  textReservedKeys,
+  TEXT_THINKING_PRESETS,
   mappingCoverage,
   mappingKindOptionsFor,
   normalizeExecutionConfig,
@@ -32,6 +40,7 @@ import {
   normalizeRatioKey,
   normalizeRefDelivery,
   normalizeTags,
+  normalizeTextCapabilities,
   normalizeVideoModes,
   optionCapabilityReport,
   optionDescriptionOf,
@@ -55,6 +64,7 @@ import {
   sortSchemaOptionValues,
   suggestPixelDimensions,
   suggestPublicModelCodeFromName,
+  textCapabilitiesSatisfyInput,
   validateChannelFields,
   validateChannelModelFields,
   validatePublicModelCode,
@@ -108,6 +118,7 @@ function makeChannelModel(overrides: Partial<ChannelModelRecord> & { channelId?:
     enabled: true,
     paramSchema: defaultChannelSchema(capability, upstreamModelKey),
     videoModes: capability === "video" ? defaultVideoModes() : null,
+    textCapabilities: capability === "text" ? defaultTextCapabilities() : null,
     executionConfig: buildExecutionTemplate(protocol, capability, upstreamModelKey),
     createdAt: "2026-12-20T00:00:00.000Z",
     updatedAt: "2026-12-20T00:00:00.000Z",
@@ -229,11 +240,7 @@ describe("PROTOCOL_CATALOG 与协议辅助函数", () => {
 
     const chat = buildExecutionTemplate("openai-chat", "text", "gpt-4o");
     expect(chat.endpoints).toEqual({ "text.completions": "/chat/completions" });
-    expect(chat.mappings).toEqual([
-      { source: "temperature", target: "temperature", kind: "single" },
-      { source: "maxTokens", target: "max_tokens", kind: "single" },
-      { source: "stream", target: "stream", kind: "single" },
-    ]);
+    expect(chat.mappings).toEqual([]);
   });
 
   it("buildExecutionTemplate：openai-video 模式分派模板与默认分支结构", () => {
@@ -285,7 +292,7 @@ describe("PROTOCOL_CATALOG 与协议辅助函数", () => {
     expect(merged.constants).toEqual({ seed: 1 });
     expect(merged.refDelivery.image).toBe("base64");
     // 未提供 config 时回落模板
-    expect(normalizeExecutionConfig(null, "text", "openai-chat", "m").mappings).toHaveLength(3);
+    expect(normalizeExecutionConfig(null, "text", "openai-chat", "m").mappings).toEqual([]);
   });
 
   it("executionTemplateLabel 区分各协议模板", () => {
@@ -321,7 +328,9 @@ describe("字段 schema 预设与默认 schema", () => {
     expect(schemaFieldByKey(schema, "n")).toMatchObject({ default: 1, options: [1, 2, 4] });
     expect(schemaFromPreset("no_such_preset").fields.map((f) => f.key)).toEqual(SCHEMA_PRESETS.image_standard!.keys);
     expect(schemaFieldSeed("image", "ratio")).toMatchObject({ options: [] });
-    expect(schemaFieldSeed("text", "temperature")?.default).toBe(0.7);
+    expect(schemaFieldSeed("text", "temperature")).toBeNull();
+    expect(CANONICAL_FIELDS.text).toEqual([]);
+    expect(SCHEMA_PRESETS.text_chat).toBeUndefined();
   });
 
   it("schemaFromPreset 应用 overrides", () => {
@@ -348,7 +357,7 @@ describe("字段 schema 预设与默认 schema", () => {
 
   it("defaultChannelSchema 按能力给出默认前台能力，图片默认覆盖完整比例与分辨率候选池", () => {
     const text = defaultChannelSchema("text", "gpt-4o");
-    expect(text.fields.map((f) => f.key)).toEqual(["temperature", "maxTokens", "stream"]);
+    expect(text.fields).toEqual([]);
 
     const video = defaultChannelSchema("video", "seedance-2");
     expect(schemaFieldByKey(video, "ratio")).toMatchObject({
@@ -619,8 +628,10 @@ describe("intersectCapabilitySchema / intersectVideoModes / optionCapabilityRepo
   });
 
   it("slider / number：取窄范围与最大步长，默认值回落、clamp 并步长对齐（toFixed(6)）", () => {
-    const mk = (min: number, max: number, step: number, def: number) =>
-      schemaFromPreset("text_chat", { temperature: { min, max, step, default: def } });
+    const mk = (min: number, max: number, step: number, def: number) => ({
+      version: 1 as const,
+      fields: [{ key: "temperature", label: "温度", type: "slider" as const, min, max, step, default: def }],
+    });
     const same = intersectCapabilitySchema([
       { schema: mk(0, 2, 0.1, 0.7), videoModes: null },
       { schema: mk(0, 2, 0.1, 0.7), videoModes: null },
@@ -655,23 +666,30 @@ describe("intersectCapabilitySchema / intersectVideoModes / optionCapabilityRepo
     expect(schemaFieldByKey(dropped, "temperature")).toBeNull();
 
     // number 字段同样处理；非有限值弃用
+    const numberSchema = (max: number) => ({
+      version: 1 as const,
+      fields: [{ key: "maxTokens", label: "最大输出", type: "number" as const, min: 1, max, step: 1, default: 1 }],
+    });
     const bad = intersectCapabilitySchema([
-      { schema: schemaFromPreset("text_chat"), videoModes: null },
-      { schema: schemaFromPreset("text_chat", { maxTokens: { max: Number.NaN } }), videoModes: null },
+      { schema: numberSchema(100), videoModes: null },
+      { schema: numberSchema(Number.NaN), videoModes: null },
     ]);
     expect(schemaFieldByKey(bad, "maxTokens")).toBeNull();
-    expect(schemaFieldByKey(bad, "temperature")).toBeTruthy();
   });
 
   it("switch：默认值一致沿用，否则为 false", () => {
+    const switchSchema = (def: boolean) => ({
+      version: 1 as const,
+      fields: [{ key: "stream", label: "流式", type: "switch" as const, default: def }],
+    });
     const same = intersectCapabilitySchema([
-      { schema: schemaFromPreset("text_chat"), videoModes: null },
-      { schema: schemaFromPreset("text_chat"), videoModes: null },
+      { schema: switchSchema(true), videoModes: null },
+      { schema: switchSchema(true), videoModes: null },
     ]);
     expect(schemaFieldByKey(same, "stream")?.default).toBe(true);
     const diff = intersectCapabilitySchema([
-      { schema: schemaFromPreset("text_chat"), videoModes: null },
-      { schema: schemaFromPreset("text_chat", { stream: { default: false } }), videoModes: null },
+      { schema: switchSchema(true), videoModes: null },
+      { schema: switchSchema(false), videoModes: null },
     ]);
     expect(schemaFieldByKey(diff, "stream")?.default).toBe(false);
   });
@@ -938,13 +956,13 @@ describe("buildChannelModelPreview", () => {
     expect(preview.body).toEqual({
       model: "gpt-4o",
       messages: [{ role: "user", content: "用三句话介绍杭州的秋天。" }],
-      temperature: 0.7,
-      max_tokens: 4096,
-      stream: true,
+      max_tokens: 16384,
     });
     expect(preview.warnings).toEqual([]);
-    expect(preview.sampleSummary).toBe("temperature=0.7 · maxTokens=4096 · stream=true");
-    expect(preview.refDeliverySummary).toBe("");
+    expect(preview.sampleSummary).toBe("");
+    expect(preview.refDeliverySummary).toBe(
+      "参考图片：跟随系统（URL） · 参考视频：跟随系统（URL） · 参考音频：不生效（音频理解未开启）",
+    );
     expect(preview.modelName).toBe("gpt-4o");
   });
 
@@ -1347,21 +1365,7 @@ describe("buildChannelModelPreview", () => {
     expect(make("   ").warnings).toEqual([]);
   });
 
-  it("警告：未映射字段、素材源缺映射 / 分支、pair 字段名不完整", () => {
-    const cm = makeChannelModel({ capability: "text", protocol: "openai-chat", upstreamModelKey: "gpt-4o" });
-    const unmapped = buildChannelModelPreview({
-      systemRefDelivery: "signed-url",
-      channelId: cm.channelId,
-      baseUrl,
-      upstreamModelKey: cm.upstreamModelKey,
-      capability: cm.capability,
-      protocol: cm.protocol,
-      paramSchema: cm.paramSchema,
-      videoModes: null,
-      executionConfig: { ...cm.executionConfig, mappings: cm.executionConfig.mappings.filter((m) => m.source !== "stream") },
-    });
-    expect(unmapped.warnings).toEqual(["前台字段「流式输出 (stream)」未配置映射，不会下发到上游。"]);
-
+  it("警告：素材源缺映射 / 分支、pair 字段名不完整", () => {
     // byVideoMode 分支目标为空 → 警告；素材源缺映射 → 警告
     const videoCm = makeChannelModel({
       capability: "video",
@@ -1466,7 +1470,7 @@ describe("buildChannelModelPreview", () => {
     expect(preview.refDeliverySummary).toBe("参考图片：覆盖为 Base64");
     expect(refDeliveryKindsFor("image")).toEqual(["image"]);
     expect(refDeliveryKindsFor("video")).toEqual(["image", "video", "audio"]);
-    expect(refDeliveryKindsFor("text")).toEqual([]);
+    expect(refDeliveryKindsFor("text")).toEqual(["image", "video", "audio"]);
     expect(normalizeRefDelivery({ image: "url", video: "bogus" })).toEqual({ image: "url", video: "inherit", audio: "inherit" });
   });
 
@@ -1555,25 +1559,38 @@ describe("validateChannelModelFields / validateVideoModesInput", () => {
       capability: "text" as const,
       protocol: "openai-chat",
       enabled: true,
-      paramSchema: schemaFromPreset("text_chat"),
+      paramSchema: defaultChannelSchema("text", "gpt-4o"),
       videoModes: null,
+      textCapabilities: defaultTextCapabilities(),
       executionConfig: template,
     };
   };
+  const videoModel = () => ({
+    upstreamModelKey: "sora-2",
+    capability: "video" as const,
+    protocol: "openai-video",
+    enabled: true,
+    paramSchema: defaultChannelSchema("video", "sora-2"),
+    videoModes: defaultVideoModes(),
+    executionConfig: buildExecutionTemplate("openai-video", "video", "sora-2"),
+  });
 
   it("合法 text / video 模型通过；协议与能力不匹配、字段非法被拒", () => {
     expect(validateChannelModelFields(textModel())).toBeNull();
     expect(validateChannelModelFields({ ...textModel(), upstreamModelKey: "  " })).toEqual({ code: "channel_model.key_required" });
     expect(validateChannelModelFields({ ...textModel(), upstreamModelKey: "k".repeat(129) })).toEqual({ code: "channel_model.key_too_long", params: { max: 128 } });
     expect(validateChannelModelFields({ ...textModel(), protocol: "openai-image" })).toEqual({ code: "channel_model.protocol_invalid" });
+    expect(validateChannelModelFields({ ...textModel(), textCapabilities: null })).toEqual({
+      code: "text_capabilities.invalid",
+      params: { path: "textCapabilities" },
+    });
     expect(validateChannelModelFields({ ...textModel(), videoModes: defaultVideoModes() })).toEqual({ code: "video.modes_not_allowed" });
 
     const withManaged = { version: 1 as const, fields: [{ key: "videoMode", label: "视频模式", type: "select" as const, options: ["text_to_video"], default: "text_to_video" }] };
-    expect(validateChannelModelFields({ ...textModel(), capability: "video", protocol: "openai-video", paramSchema: withManaged, videoModes: defaultVideoModes(), executionConfig: buildExecutionTemplate("openai-video", "video", "m") })?.code).toBe("param.field_invalid");
+    expect(validateChannelModelFields({ ...textModel(), capability: "video", textCapabilities: null, protocol: "openai-video", paramSchema: withManaged, videoModes: defaultVideoModes(), executionConfig: buildExecutionTemplate("openai-video", "video", "m") })?.code).toBe("param.field_invalid");
   });
 
   it("paramSchema：类型一致性、选项、默认值、范围、步长与重复字段", () => {
-    const model = textModel();
     const imageModel = {
       upstreamModelKey: "gpt-image-1",
       capability: "image" as const,
@@ -1602,32 +1619,48 @@ describe("validateChannelModelFields / validateVideoModesInput", () => {
     badOptions.fields = [{ key: "quality", label: "质量", type: "segmented", options: ["", "auto"], default: "auto" }];
     expect(validateChannelModelFields({ ...imageModel, paramSchema: badOptions })?.code).toBe("param.options_invalid");
 
-    const badRange = schemaFromPreset("text_chat");
-    badRange.fields = [{ key: "temperature", label: "温度", type: "slider", min: 2, max: 1, step: 0.1, default: 1.5 }];
-    expect(validateChannelModelFields({ ...model, paramSchema: badRange })?.code).toBe("param.range_invalid");
+    const video = videoModel();
+    const badRange = defaultChannelSchema("video", "sora-2");
+    badRange.fields = badRange.fields.map((field) =>
+      field.key === "seconds" ? { ...field, min: 2, max: 1, default: 1.5 } : field,
+    );
+    expect(validateChannelModelFields({ ...video, paramSchema: badRange })?.code).toBe("param.range_invalid");
 
-    const badStep = schemaFromPreset("text_chat");
-    badStep.fields = [{ key: "temperature", label: "温度", type: "slider", min: 0, max: 2, step: 0, default: 1 }];
-    expect(validateChannelModelFields({ ...model, paramSchema: badStep })?.code).toBe("param.step_invalid");
+    const badStep = defaultChannelSchema("video", "sora-2");
+    badStep.fields = badStep.fields.map((field) =>
+      field.key === "seconds" ? { ...field, step: 0 } : field,
+    );
+    expect(validateChannelModelFields({ ...video, paramSchema: badStep })?.code).toBe("param.step_invalid");
 
-    const badUnit = schemaFromPreset("text_chat");
-    badUnit.fields = [{ key: "temperature", label: "温度", type: "slider", min: 0, max: 2, step: 0.1, default: 1, unit: 5 as unknown as string }];
-    expect(validateChannelModelFields({ ...model, paramSchema: badUnit })?.code).toBe("param.schema_invalid");
+    const badUnit = defaultChannelSchema("video", "sora-2");
+    badUnit.fields = badUnit.fields.map((field) =>
+      field.key === "seconds" ? { ...field, unit: 5 as unknown as string } : field,
+    );
+    expect(validateChannelModelFields({ ...video, paramSchema: badUnit })?.code).toBe("param.schema_invalid");
 
-    const badSwitch = schemaFromPreset("text_chat");
-    badSwitch.fields = [{ key: "stream", label: "流式", type: "switch", default: "yes" as unknown as boolean }];
-    expect(validateChannelModelFields({ ...model, paramSchema: badSwitch })?.code).toBe("param.default_invalid");
+    const badSwitch = defaultChannelSchema("video", "sora-2");
+    badSwitch.fields = badSwitch.fields.map((field) =>
+      field.key === "generateAudio" ? { ...field, default: "yes" as unknown as boolean } : field,
+    );
+    expect(validateChannelModelFields({ ...video, paramSchema: badSwitch })?.code).toBe("param.default_invalid");
 
-    const dupField = schemaFromPreset("text_chat");
-    dupField.fields = [...dupField.fields, { key: "stream", label: "流式输出", type: "switch", default: true }];
-    expect(validateChannelModelFields({ ...model, paramSchema: dupField })?.code).toBe("param.field_duplicate");
+    const dupField = defaultChannelSchema("video", "sora-2");
+    dupField.fields = [
+      ...dupField.fields,
+      { key: "generateAudio", label: "生成音频", type: "switch", default: false },
+    ];
+    expect(validateChannelModelFields({ ...video, paramSchema: dupField })?.code).toBe("param.field_duplicate");
 
     // 字段 type 必须与规范字段声明一致
-    const wrongType = schemaFromPreset("text_chat");
-    wrongType.fields = [{ key: "stream", label: "流式输出", type: "select", options: ["a"], default: "a" }];
-    expect(validateChannelModelFields({ ...model, paramSchema: wrongType })).toEqual({
+    const wrongType = defaultChannelSchema("video", "sora-2");
+    wrongType.fields = wrongType.fields.map((field) =>
+      field.key === "generateAudio"
+        ? { key: "generateAudio", label: "生成音频", type: "select", options: ["a"], default: "a" }
+        : field,
+    );
+    expect(validateChannelModelFields({ ...video, paramSchema: wrongType })).toEqual({
       code: "param.type_invalid",
-      params: { field: "流式输出" },
+      params: { field: "生成音频" },
     });
     const wrongImageType = schemaFromPreset("image_standard");
     wrongImageType.fields = [{ key: "ratio", label: "画幅比例", type: "switch", default: false }];
@@ -1715,10 +1748,27 @@ describe("validateChannelModelFields / validateVideoModesInput", () => {
     expect(validateChannelModelFields({ ...model, executionConfig: { ...base, constants: [] as never } })?.code).toBe("exec.constants_invalid");
     expect(validateChannelModelFields({ ...model, executionConfig: { ...base, constants: null as never } })?.code).toBe("exec.constants_invalid");
     expect(validateChannelModelFields({ ...model, executionConfig: { ...base, endpoints: { "text.completions": "/" + "x".repeat(512) } } })?.code).toBe("exec.endpoint_value_invalid");
-    expect(validateChannelModelFields({ ...model, executionConfig: { ...base, mappings: [...base.mappings, base.mappings[0]!] } })?.code).toBe("exec.mapping_source_duplicate");
-    expect(validateChannelModelFields({ ...model, executionConfig: { ...base, mappings: [{ source: "nope", target: "x", kind: "single" }] } })?.code).toBe("exec.mapping_source_invalid");
-    expect(validateChannelModelFields({ ...model, executionConfig: { ...base, mappings: [{ source: "temperature", target: "t", kind: "array" }] } })?.code).toBe("exec.mapping_kind_invalid");
-    expect(validateChannelModelFields({ ...model, executionConfig: { ...base, mappings: [{ source: "temperature", target: "t", kind: "single", valueMap: { a: 1 as unknown as string } }] } })?.code).toBe("exec.mapping_value_map_invalid");
+
+    const image = makeChannelModel({ capability: "image", upstreamModelKey: "flux-pro" });
+    const imageInput = {
+      upstreamModelKey: image.upstreamModelKey,
+      capability: image.capability,
+      protocol: image.protocol,
+      enabled: true,
+      paramSchema: image.paramSchema,
+      videoModes: null,
+      executionConfig: image.executionConfig,
+    };
+    expect(validateChannelModelFields({
+      ...imageInput,
+      executionConfig: {
+        ...image.executionConfig,
+        mappings: [...image.executionConfig.mappings, image.executionConfig.mappings[0]!],
+      },
+    })?.code).toBe("exec.mapping_source_duplicate");
+    expect(validateChannelModelFields({ ...imageInput, executionConfig: { ...image.executionConfig, mappings: [{ source: "nope", target: "x", kind: "single" }] } })?.code).toBe("exec.mapping_source_invalid");
+    expect(validateChannelModelFields({ ...imageInput, executionConfig: { ...image.executionConfig, mappings: [{ source: "quality", target: "q", kind: "pair", pair: ["a", "b"] }] } })?.code).toBe("exec.mapping_kind_invalid");
+    expect(validateChannelModelFields({ ...imageInput, executionConfig: { ...image.executionConfig, mappings: [{ source: "quality", target: "q", kind: "single", valueMap: { a: 1 as unknown as string } }] } })?.code).toBe("exec.mapping_value_map_invalid");
   });
 
   it("映射结构：图片 / 视频素材类型限制、content[] 布局、pair 与 byVideoMode 分支", () => {
@@ -2161,3 +2211,254 @@ describe("validatePublicModelFields / validatePublicModelCode", () => {
 function strictEqual<T>(actual: T, expected: T): void {
   expect(actual).toEqual(expected);
 }
+
+describe("文本模型能力契约", () => {
+  const capsWith = (patch: Partial<ReturnType<typeof defaultTextCapabilities>> = {}) => ({
+    ...defaultTextCapabilities(),
+    ...patch,
+  });
+  const enabledAll = () => {
+    const caps = defaultTextCapabilities();
+    caps.input.images = { maxImages: 4, maxImageBytes: 8 * 1024 * 1024 };
+    caps.input.videos = { maxVideos: 2, maxVideoBytes: 100 * 1024 * 1024 };
+    caps.input.audios = { maxAudios: 2, maxAudioBytes: 8 * 1024 * 1024 };
+    caps.thinking = {
+      adapter: "openai-effort",
+      levels: ["off", "low", "medium", "high"],
+      default: "medium",
+      options: { field: "reasoning_effort", off: "omit", values: { high: "high" } },
+    };
+    return caps;
+  };
+
+  it("默认值；严格解析接受完整对象并拒绝未知字段、越界、互斥与非法版本", () => {
+    expect(defaultTextCapabilities()).toEqual({
+      version: 1,
+      input: {
+        images: { maxImages: 0, maxImageBytes: 0 },
+        videos: { maxVideos: 0, maxVideoBytes: 0 },
+        audios: { maxAudios: 0, maxAudioBytes: 0 },
+      },
+      limits: { contextWindowTokens: 128000, maxOutputTokens: 16384 },
+      thinking: { adapter: "none", levels: [], default: "" },
+      request: { audioInput: "input_audio" },
+    });
+    const caps = enabledAll();
+    expect(normalizeTextCapabilities(caps, { protocol: "openai-chat" })).toEqual(caps);
+    expect(normalizeTextCapabilities({ ...caps, request: undefined })).toMatchObject({
+      request: { audioInput: "input_audio" },
+    });
+    expect(
+      normalizeTextCapabilities({ ...caps, thinking: { adapter: "none", levels: [], default: "", preset: "" } })?.thinking,
+    ).toEqual({ adapter: "none", levels: [], default: "" });
+    const bads: unknown[] = [
+      null,
+      undefined,
+      {},
+      { ...caps, version: 2 },
+      { ...caps, extra: true },
+      { ...caps, input: { ...caps.input, images: { maxImages: 0, maxImageBytes: 1 } } },
+      { ...caps, input: { ...caps.input, images: { maxImages: 1, maxImageBytes: 0 } } },
+      { ...caps, input: { ...caps.input, images: { maxImages: 17, maxImageBytes: 1024 } } },
+      { ...caps, input: { ...caps.input, videos: { maxVideos: 5, maxVideoBytes: 1024 } } },
+      { ...caps, input: { ...caps.input, audios: { maxAudios: 1, maxAudioBytes: 30 * 1024 * 1024 + 1 } } },
+      { ...caps, limits: { contextWindowTokens: 4096, maxOutputTokens: 4096 } },
+      { ...caps, limits: { contextWindowTokens: 128000, maxOutputTokens: 127000 } },
+      { ...caps, request: { audioInput: "bad" } },
+      { ...caps, request: { audioInput: "input_audio", extra: true } },
+      { ...caps, thinking: { adapter: "none", levels: ["off"], default: "" } },
+      { ...caps, thinking: { adapter: "openai-effort", levels: ["off"], default: "" } },
+      { ...caps, thinking: { adapter: "openai-effort", levels: ["off", "medium"], default: "medium" } },
+      { ...caps, thinking: { adapter: "openai-effort", levels: ["off", "medium"], default: "", options: { field: "bad", off: "omit" } } },
+      { ...caps, thinking: { adapter: "openai-effort", levels: ["off", "medium"], default: "", options: { field: "reasoning_effort", off: "omit", values: { high: "x" } } } },
+      { ...caps, thinking: { adapter: "model-suffix", levels: ["off", "medium"], default: "", options: { suffixes: {} } } },
+      { ...caps, thinking: { adapter: "openai-effort", levels: ["off", "medium"], default: "", preset: "unknown", options: { field: "reasoning_effort", off: "omit" } } },
+      { ...caps, thinking: { adapter: "openai-effort", levels: ["off", "medium"], default: "", preset: "", options: { field: "reasoning_effort", off: "omit" } } },
+    ];
+    for (const bad of bads) expect(normalizeTextCapabilities(bad, { protocol: "openai-chat" })).toBeNull();
+  });
+
+  it("预设均可解析；协议不支持适配器时校验失败", () => {
+    for (const preset of TEXT_THINKING_PRESETS) {
+      const caps = capsWith({
+        thinking: {
+          preset: preset.id,
+          adapter: preset.adapter,
+          levels: [...preset.levels],
+          default: preset.default,
+          ...(preset.options ? { options: JSON.parse(JSON.stringify(preset.options)) } : {}),
+        },
+      });
+      expect(normalizeTextCapabilities(caps, { protocol: "openai-chat" })?.thinking.adapter).toBe(preset.adapter);
+      expect(normalizeTextCapabilities(caps, { protocol: "other" })).toBeNull();
+    }
+  });
+
+  it("交集逐模态取最小、limits 取最小、thinking 取档位交集；只剩 off 视为不支持", () => {
+    const a = enabledAll();
+    const b = enabledAll();
+    b.input.images = { maxImages: 2, maxImageBytes: 4 * 1024 * 1024 };
+    b.limits = { contextWindowTokens: 64000, maxOutputTokens: 8000 };
+    b.thinking = { adapter: "openai-effort", levels: ["off", "high", "max"], default: "high", options: { field: "reasoning_effort", off: "omit" } };
+    const intersection = intersectTextCapabilities([a, b]);
+    expect(intersection.input.images).toEqual({ maxImages: 2, maxImageBytes: 4 * 1024 * 1024 });
+    expect(intersection.input.videos).toEqual(a.input.videos);
+    expect(intersection.limits).toEqual({ contextWindowTokens: 64000, maxOutputTokens: 8000 });
+    expect(intersection.thinking).toEqual({ levels: ["off", "high"], default: "" });
+
+    const onlyOffA = capsWith({ thinking: { adapter: "openai-effort", levels: ["off", "low"], default: "", options: { field: "reasoning_effort", off: "omit" } } });
+    const onlyOffB = capsWith({ thinking: { adapter: "openai-effort", levels: ["off", "high"], default: "", options: { field: "reasoning_effort", off: "omit" } } });
+    expect(intersectTextCapabilities([onlyOffA, onlyOffB]).thinking).toEqual({ levels: [], default: "" });
+    expect(intersectTextCapabilities([a, null])).toEqual({
+      input: {
+        images: { maxImages: 0, maxImageBytes: 0 },
+        videos: { maxVideos: 0, maxVideoBytes: 0 },
+        audios: { maxAudios: 0, maxAudioBytes: 0 },
+      },
+      limits: { contextWindowTokens: 128000, maxOutputTokens: 16384 },
+      thinking: { levels: [], default: "" },
+    });
+    expect(minTextInputBudget([a, b])).toBe(51904);
+    expect(textInputBudget({ contextWindowTokens: 128000, maxOutputTokens: 16384 })).toBe(106496);
+  });
+
+  it("三类素材数量门控：0 不限制，超出 / 关闭拒绝", () => {
+    const caps = enabledAll();
+    expect(textCapabilitiesSatisfyInput(caps, {})).toBe(true);
+    expect(textCapabilitiesSatisfyInput(null, { images: 0 })).toBe(true);
+    expect(textCapabilitiesSatisfyInput(null, { images: 1 })).toBe(false);
+    expect(textCapabilitiesSatisfyInput(caps, { images: 4, videos: 2, audios: 2 })).toBe(true);
+    expect(textCapabilitiesSatisfyInput(caps, { videos: 3 })).toBe(false);
+    expect(textCapabilitiesSatisfyInput(caps, { audios: 1 })).toBe(true);
+    expect(textCapabilitiesSatisfyInput(
+      { ...caps, input: { ...caps.input, images: { maxImages: Number.NaN, maxImageBytes: 1 } } },
+      { images: 1 },
+    )).toBe(false);
+  });
+
+  it("渠道模型校验：text 必填合法对象；非 text 只接受 null/缺省；保留键冲突被拒", () => {
+    const validText = {
+      upstreamModelKey: "gpt-4o",
+      capability: "text" as const,
+      protocol: "openai-chat",
+      enabled: true,
+      paramSchema: defaultChannelSchema("text", "gpt-4o"),
+      videoModes: null,
+      textCapabilities: defaultTextCapabilities(),
+      executionConfig: buildExecutionTemplate("openai-chat", "text", "gpt-4o"),
+    };
+    expect(validateChannelModelFields(validText)).toBeNull();
+    expect(validateChannelModelFields({ ...validText, textCapabilities: undefined })).toEqual({
+      code: "text_capabilities.invalid",
+      params: { path: "textCapabilities" },
+    });
+    expect(validateChannelModelFields({ ...validText, textCapabilities: enabledAll() })).toBeNull();
+    expect(validateChannelModelFields({
+      ...validText,
+      paramSchema: {
+        version: 1,
+        fields: [{ key: "temperature", label: "温度", type: "slider", min: 0, max: 2, step: 0.1, default: 0.7 }],
+      },
+    })).toEqual({ code: "param.field_invalid", params: { key: "temperature" } });
+
+    const withCustom = (key: string) => ({
+      version: 1 as const,
+      fields: [],
+      customFields: [{ key, labelZh: "参数", labelEn: "Param", type: "text" as const, default: "", maxLength: 16 }],
+    });
+    expect(validateChannelModelFields({ ...validText, paramSchema: withCustom("max_tokens") })).toEqual({
+      code: "custom_param.key_reserved",
+      params: { key: "max_tokens" },
+    });
+    expect(validateChannelModelFields({
+      ...validText,
+      textCapabilities: enabledAll(),
+      paramSchema: withCustom("reasoning_effort"),
+    })).toEqual({ code: "custom_param.key_reserved", params: { key: "reasoning_effort" } });
+    expect(validateChannelModelFields({
+      ...validText,
+      textCapabilities: enabledAll(),
+      executionConfig: { ...validText.executionConfig, constants: { reasoning_effort: "high" } },
+    })).toEqual({ code: "exec.constants_reserved", params: { key: "reasoning_effort" } });
+
+    const imageModel = makeChannelModel({ capability: "image", upstreamModelKey: "flux-pro" });
+    const imageWrite = {
+      upstreamModelKey: imageModel.upstreamModelKey,
+      capability: imageModel.capability,
+      protocol: imageModel.protocol,
+      enabled: true,
+      paramSchema: imageModel.paramSchema,
+      videoModes: null,
+      executionConfig: imageModel.executionConfig,
+    };
+    expect(validateChannelModelFields({ ...imageWrite, textCapabilities: defaultTextCapabilities() })).toEqual({
+      code: "text_capabilities.invalid",
+      params: { path: "textCapabilities" },
+    });
+    expect(validateChannelModelFields({ ...imageWrite, textCapabilities: null })).toBeNull();
+  });
+
+  it("思考档位解析：auto / deep / 不支持档位 / off / 必须思考模型", () => {
+    const caps = enabledAll();
+    expect(resolveTextThinkingLevel(caps.thinking, "auto")).toBe("medium");
+    expect(resolveTextThinkingLevel(caps.thinking, "deep")).toBe("high");
+    expect(resolveTextThinkingLevel(caps.thinking, "off")).toBe("off");
+    expect(resolveTextThinkingLevel(caps.thinking, "max")).toBe("high");
+    expect(resolveTextThinkingLevel(caps.thinking, "minimal")).toBe("low");
+    expect(resolveTextThinkingLevel({ ...caps.thinking, default: "" }, "auto")).toBe("");
+    expect(resolveTextThinkingLevel({ ...caps.thinking, levels: ["low", "medium", "high"], default: "medium" }, "off")).toBe("low");
+    expect(resolveTextThinkingLevel({ ...caps.thinking, levels: ["off", "max"], default: "" }, "deep")).toBe("max");
+    expect(textReservedKeys(caps.thinking)).toEqual(expect.arrayContaining(["max_tokens", "max_completion_tokens", "reasoning_effort"]));
+  });
+
+  it("统一文本构建器：内容段顺序、音频方言、max_tokens、思考写入与保留键跳过", () => {
+    const caps = enabledAll();
+    caps.thinking = { adapter: "openai-effort", levels: ["off", "low", "high"], default: "", options: { field: "reasoning_effort", off: "none", values: { high: "xhigh" } } };
+    const executionConfig = buildExecutionTemplate("openai-chat", "text", "gpt-4o");
+    executionConfig.constants = { max_tokens: 1, reasoning_effort: "stale", foo: "bar" };
+    const body = buildTextRequestBody({
+      textCapabilities: caps,
+      executionConfig,
+      protocol: "openai-chat",
+      upstreamModelKey: "gpt-4o",
+      prompt: "hello",
+      refs: {
+        images: ["https://example.test/a.png"],
+        videos: ["https://example.test/v.mp4"],
+        audios: [{ data: "UklGRg==", format: "wav" }],
+      },
+      thinkingLevel: "high",
+    });
+    const messages = body.messages as Array<{ content: Array<{ type: string }> }>;
+    expect(messages[0]!.content.map((part) => part.type)).toEqual(["text", "image_url", "video_url", "input_audio"]);
+    expect(body.max_tokens).toBe(16384);
+    expect(body.reasoning_effort).toBe("xhigh");
+    expect(body.foo).toBe("bar");
+    expect(body.constants).toBeUndefined();
+    expect(body).not.toHaveProperty("stream");
+
+    const audioUrlBody = buildTextRequestBody({
+      textCapabilities: { ...caps, request: { audioInput: "audio_url" } },
+      executionConfig: buildExecutionTemplate("openai-chat", "text", "gpt-4o"),
+      protocol: "openai-chat",
+      upstreamModelKey: "gpt-4o",
+      prompt: "hi",
+      refs: { audios: ["https://example.test/a.mp3"] },
+      thinkingLevel: "off",
+    });
+    const audioParts = (audioUrlBody.messages as Array<{ content: Array<Record<string, unknown>> }>)[0]!.content;
+    expect(audioParts[1]).toEqual({ type: "audio_url", audio_url: { url: "https://example.test/a.mp3" } });
+    expect(audioUrlBody.reasoning_effort).toBe("none");
+
+    const suffixCaps = capsWith({ thinking: { adapter: "model-suffix", levels: ["off", "medium"], default: "off", options: { suffixes: { medium: "-thinking" } } } });
+    const suffixBody = buildTextRequestBody({
+      textCapabilities: suffixCaps,
+      executionConfig: buildExecutionTemplate("openai-chat", "text", "gpt-4o"),
+      protocol: "openai-chat",
+      upstreamModelKey: "gpt-4o",
+      prompt: "hi",
+      thinkingLevel: "medium",
+    });
+    expect(suffixBody.model).toBe("gpt-4o-thinking");
+  });
+});

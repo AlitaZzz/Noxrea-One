@@ -23,13 +23,11 @@ const REFERENCE_UNAVAILABLE = "generation.reference_unavailable";
 /** 参考素材发送方式（快照内已把 inherit 解析为 url / base64） */
 export type RefDeliveryMode = "url" | "base64";
 
-/**
- * 将存储 key 引用的素材转为完整的 data: URL（base64）。
- * local 后端直接读存储文件；S3 后端先下载到工作区再读（base64 整体上传属重操作）。
- * 读取失败（含 key 逃出命名空间）直接抛错——把损坏的引用原样传给上游只会得到
- * 一个必然失败的上游任务（且计费），不如在本环节就明确失败原因。
- */
-async function readSelfFile(storageKey: string): Promise<string> {
+async function readSelfBytes(
+  storageKey: string,
+  maxBytes?: number,
+  label = "参考素材",
+): Promise<{ data: Buffer; mime: string }> {
   let file: Awaited<ReturnType<typeof acquireMediaFile>>;
   try {
     file = await acquireMediaFile(storageKey);
@@ -62,13 +60,23 @@ async function readSelfFile(storageKey: string): Promise<string> {
       );
     }
 
+    if (maxBytes !== undefined && data.byteLength > maxBytes) {
+      throw new GenerationFailureError(`${label}超过允许的大小上限`, REFERENCE_UNAVAILABLE);
+    }
     const ext = path.extname(storageKey).toLowerCase();
-    const mime = mimeByExt(ext);
-    const b64 = data.toString("base64");
-    return `data:${mime};base64,${b64}`;
+    return { data, mime: mimeByExt(ext) };
   } finally {
     await file.release();
   }
+}
+
+/**
+ * 将存储 key 引用的素材转为完整的 data: URL（base64）。
+ * local 后端直接读存储文件；S3 后端先下载到工作区再读（base64 整体上传属重操作）。
+ */
+async function readSelfFile(storageKey: string, maxBytes?: number, label = "参考素材"): Promise<string> {
+  const { data, mime } = await readSelfBytes(storageKey, maxBytes, label);
+  return `data:${mime};base64,${data.toString("base64")}`;
 }
 
 /**
@@ -141,17 +149,54 @@ async function upstreamSignedUrl(key: string): Promise<string> {
  * 契约：返回数组与输入严格等长同序（1:1）——任一 URL 解析失败即抛错，绝不静默跳过。
  * 消费方（如 Agent 的 resolveMessageImages）依赖此契约按下标对位回写，非空断言因此成立。
  */
+const DATA_URL_BASE64_PATTERN = /^[A-Za-z0-9+/_-]*={0,2}$/;
+
+/** 校验并压缩 data URL 的 base64 载荷；非法字符或不可能的长度返回 null。 */
+function normalizeBase64Payload(payload: string): string | null {
+  const compact = payload.replace(/\s/g, "");
+  if (compact.length % 4 === 1) return null;
+  if (!DATA_URL_BASE64_PATTERN.test(compact)) return null;
+  return compact;
+}
+
+function dataUrlByteSize(url: string): number | null {
+  const match = /^data:([^,]*),(.*)$/s.exec(url);
+  if (!match) return null;
+  const meta = match[1]!;
+  const payload = match[2]!;
+  if (meta.split(";").some((part) => part.trim().toLowerCase() === "base64")) {
+    const b64 = normalizeBase64Payload(payload);
+    if (b64 === null) return null;
+    const padding = b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0;
+    return Math.max(0, Math.floor((b64.length * 3) / 4) - padding);
+  }
+  try {
+    return Buffer.byteLength(decodeURIComponent(payload), "utf8");
+  } catch {
+    return null;
+  }
+}
+
 async function resolveRefList(
   urls: string[],
   delivery: RefDeliveryMode,
+  maxBytes?: number,
+  label = "参考素材",
 ): Promise<string[]> {
   if (!urls || urls.length === 0) return [];
 
   const resolved: string[] = [];
 
   for (const url of urls) {
-    // 已经是 data: URL → 直接透传
+    // 已经是 data: URL → 校验结构 / base64 后透传（按字节大小上限校验）
     if (url.startsWith("data:")) {
+      const size = dataUrlByteSize(url);
+      if (size === null) {
+        throw new GenerationFailureError(`${label} data URL 无效`, REFERENCE_UNAVAILABLE);
+      }
+      if (maxBytes !== undefined && size > maxBytes) {
+        throw new GenerationFailureError(`${label}超过允许的大小上限`, REFERENCE_UNAVAILABLE);
+      }
       resolved.push(url);
       continue;
     }
@@ -162,7 +207,7 @@ async function resolveRefList(
         resolved.push(await upstreamSignedUrl(url));
         continue;
       }
-      resolved.push(await readSelfFile(url));
+      resolved.push(await readSelfFile(url, maxBytes, label));
       continue;
     }
 
@@ -173,17 +218,79 @@ async function resolveRefList(
   return resolved;
 }
 
-/** 解析参考图列表 */
-export function resolveRefImages(urls: string[], delivery: RefDeliveryMode): Promise<string[]> {
-  return resolveRefList(urls, delivery);
+/** 解析参考图列表；maxImageBytes 仅用于文本模型图片输入的大小校验。 */
+export function resolveRefImages(urls: string[], delivery: RefDeliveryMode, maxImageBytes?: number): Promise<string[]> {
+  return resolveRefList(urls, delivery, maxImageBytes, "参考图片");
 }
 
 /** 解析参考音频列表 */
-export function resolveRefAudio(urls: string[], delivery: RefDeliveryMode): Promise<string[]> {
-  return resolveRefList(urls, delivery);
+export function resolveRefAudio(urls: string[], delivery: RefDeliveryMode, maxAudioBytes?: number): Promise<string[]> {
+  return resolveRefList(urls, delivery, maxAudioBytes, "参考音频");
 }
 
 /** 解析参考视频列表 */
-export function resolveRefVideo(urls: string[], delivery: RefDeliveryMode): Promise<string[]> {
-  return resolveRefList(urls, delivery);
+export function resolveRefVideo(urls: string[], delivery: RefDeliveryMode, maxVideoBytes?: number): Promise<string[]> {
+  return resolveRefList(urls, delivery, maxVideoBytes, "参考视频");
+}
+
+function audioFormatOfMime(mime: string): "wav" | "mp3" | null {
+  const normalized = mime.trim().toLowerCase();
+  if (normalized === "audio/wav" || normalized === "audio/x-wav" || normalized === "audio/wave" || normalized === "audio/vnd.wave") {
+    return "wav";
+  }
+  if (normalized === "audio/mpeg" || normalized === "audio/mp3") return "mp3";
+  return null;
+}
+
+function parseAudioDataUrl(url: string): { data: string; format: "wav" | "mp3" } {
+  const match = /^data:([^,]*),(.*)$/s.exec(url);
+  if (!match) throw new GenerationFailureError("音频 data URL 无效", REFERENCE_UNAVAILABLE);
+  const meta = match[1]!;
+  const parts = meta.split(";");
+  const mime = parts[0]!.trim().toLowerCase();
+  const isBase64 = parts.slice(1).some((part) => part.trim().toLowerCase() === "base64");
+  const format = audioFormatOfMime(mime);
+  if (!format) throw new GenerationFailureError("音频格式不受支持（仅支持 wav / mp3）", REFERENCE_UNAVAILABLE);
+  let bytes: Buffer;
+  if (isBase64) {
+    const payload = normalizeBase64Payload(match[2]!);
+    if (payload === null) throw new GenerationFailureError("音频 data URL 无效", REFERENCE_UNAVAILABLE);
+    bytes = Buffer.from(payload, "base64");
+  } else {
+    try {
+      bytes = Buffer.from(decodeURIComponent(match[2]!), "utf8");
+    } catch {
+      throw new GenerationFailureError("音频 data URL 无效", REFERENCE_UNAVAILABLE);
+    }
+  }
+  if (bytes.byteLength === 0) throw new GenerationFailureError("音频 data URL 无效", REFERENCE_UNAVAILABLE);
+  return { data: bytes.toString("base64"), format };
+}
+
+/** 解析文本模型 input_audio：存储 key / 内部 data URL 读取原始字节，外链 URL 明确拒绝。 */
+export async function resolveRefAudioInput(
+  urls: string[],
+  maxAudioBytes?: number,
+): Promise<Array<{ data: string; format: "wav" | "mp3" }>> {
+  const out: Array<{ data: string; format: "wav" | "mp3" }> = [];
+  for (const url of urls) {
+    if (url.startsWith("data:")) {
+      const parsed = parseAudioDataUrl(url);
+      const size = Buffer.from(parsed.data, "base64").byteLength;
+      if (maxAudioBytes !== undefined && size > maxAudioBytes) {
+        throw new GenerationFailureError("参考音频超过允许的大小上限", REFERENCE_UNAVAILABLE);
+      }
+      out.push(parsed);
+      continue;
+    }
+    if (isStorageKey(url)) {
+      const { data, mime } = await readSelfBytes(url, maxAudioBytes, "参考音频");
+      const format = audioFormatOfMime(mime);
+      if (!format) throw new GenerationFailureError("音频格式不受支持（仅支持 wav / mp3）", REFERENCE_UNAVAILABLE);
+      out.push({ data: data.toString("base64"), format });
+      continue;
+    }
+    throw new GenerationFailureError("input_audio 不支持外部音频 URL，请使用已上传的音频或 audio_url 方言", REFERENCE_UNAVAILABLE);
+  }
+  return out;
 }

@@ -38,7 +38,7 @@ vi.mock("@/lib/model-catalog-store", () => {
 });
 
 vi.mock("@/features/canvas/shared/gen-settings", () => ({
-  useGenSettings: () => ({ modelKey: "opt-text", prompt: "prompt", temperature: 0.3 }),
+  useGenSettings: () => ({ modelKey: "opt-text", prompt: "prompt" }),
   writeGenSettings: vi.fn(),
 }));
 
@@ -107,15 +107,18 @@ vi.mock("@/features/canvas/shared/GenerationParamsPopover", () => ({
     hasModel: boolean;
     fields: Array<{ name: string }> | null;
     values: Record<string, unknown>;
-  }) => (
-    <div
-      data-testid="params-popover"
-      data-has-model={String(hasModel)}
-      data-fields={fields ? fields.map((field) => field.name).join(",") : "null"}
-      data-temperature={String(values.temperature)}
-      data-stream={String(values.stream)}
-    />
-  ),
+  }) => {
+    if (!fields || fields.length === 0) return null;
+    return (
+      <div
+        data-testid="params-popover"
+        data-has-model={String(hasModel)}
+        data-fields={fields.map((field) => field.name).join(",")}
+        data-temperature={String(values.temperature)}
+        data-stream={String(values.stream)}
+      />
+    );
+  },
 }));
 
 vi.mock("@/features/canvas/shared/MentionPrompt", () => ({
@@ -156,15 +159,17 @@ const TEXT_MODEL: PublicModelCatalogEntry = {
     name: "默认",
     description: "通用对话",
     tags: ["快速"],
-    schema: {
-      version: 1,
-      fields: [
-        { key: "temperature", label: "温度", type: "slider", min: 0, max: 2, step: 0.1, default: 0.7 },
-        { key: "stream", label: "流式输出", type: "switch", default: true },
-        { key: "refImages", label: "参考图", type: "refImages" },
-      ],
-    },
+    schema: { version: 1, fields: [] },
     videoModes: null,
+    textCapabilities: {
+      input: {
+        images: { maxImages: 4, maxImageBytes: 10 * 1024 * 1024 },
+        videos: { maxVideos: 1, maxVideoBytes: 100 * 1024 * 1024 },
+        audios: { maxAudios: 1, maxAudioBytes: 10 * 1024 * 1024 },
+      },
+      limits: { contextWindowTokens: 128000, maxOutputTokens: 16384 },
+      thinking: { levels: [], default: "" },
+    },
   }],
 };
 
@@ -186,21 +191,17 @@ function renderPanel() {
 }
 
 describe("TextGenerationPanel", () => {
-  it("renders image and text references only and exposes catalog model options and schema parameters", () => {
+  it("renders image, video, audio and text references and exposes catalog model options without legacy text params", () => {
     renderPanel();
     expect(screen.getByTestId("image-ref")).toBeTruthy();
     expect(screen.getByTestId("text-ref")).toBeTruthy();
-    expect(screen.queryByTestId("audio-ref")).toBeNull();
-    expect(screen.queryByTestId("video-ref")).toBeNull();
+    expect(screen.getByTestId("audio-ref")).toBeTruthy();
+    expect(screen.getByTestId("video-ref")).toBeTruthy();
     expect(screen.getByTestId("model-selector")).toHaveAttribute(
       "data-groups",
       "Text Model:opt-text/默认",
     );
-    const params = screen.getByTestId("params-popover");
-    expect(params).toHaveAttribute("data-has-model", "true");
-    expect(params).toHaveAttribute("data-fields", "temperature,stream");
-    expect(params).toHaveAttribute("data-temperature", "0.3");
-    expect(params).toHaveAttribute("data-stream", "true");
+    expect(screen.queryByTestId("params-popover")).toBeNull();
   });
 
   it("does not render the preset menu or load its catalog", () => {
@@ -226,8 +227,11 @@ describe("TextGenerationPanel", () => {
       model: "text-model",
       optionId: "opt-text",
       prompt: "upstream\nprompt",
-      params: { temperature: 0.3, stream: true },
+      params: {},
+      thinkingLevel: "auto",
       refImages: ["blob:image-1"],
+      refVideos: ["blob:video-1"],
+      refAudios: ["blob:audio-1"],
       nodeId: "text-node",
     });
   });

@@ -10,6 +10,10 @@ import { randomBytes } from "node:crypto";
 import {
   channelById,
   channelModelById,
+  defaultTextCapabilities,
+  estimateTextRequestBodyTokens,
+  textCapabilitiesSatisfyInput,
+  textInputBudget,
   userAvailableRoutesOfOption,
   multipartFileSources,
   type ChannelCapability,
@@ -17,6 +21,7 @@ import {
   type ModelOptionRecord,
   type PublicModelRecord,
   type RefSourceKey,
+  type TextMediaCounts,
 } from "@leosa/shared/channels";
 import { getSetting } from "@server/core/settings";
 import { secondsToMs } from "@server/core/duration";
@@ -35,7 +40,7 @@ import {
   loadRuntimeCatalogGraph,
   type RuntimeCatalogGraph,
 } from "@server/crud/platform-config";
-import { resolveRefAudio, resolveRefImages, resolveRefVideo } from "@server/services/resolvers/reference";
+import { resolveRefAudio, resolveRefAudioInput, resolveRefImages, resolveRefVideo } from "@server/services/resolvers/reference";
 import {
   GenerationFailureError,
   extractUpstreamMessage,
@@ -95,6 +100,18 @@ function taskCapability(task: Pick<HydratedGenerationTask, "type">): ChannelCapa
   if (task.type === "video") return "video";
   if (task.type === "llm") return "text";
   return null;
+}
+
+function requiredMediaCountsOfTask(
+  task: Pick<HydratedGenerationTask, "refImages" | "refVideos" | "refAudios">,
+  capability: ChannelCapability,
+): Partial<TextMediaCounts> | undefined {
+  if (capability !== "text") return undefined;
+  return {
+    images: task.refImages.length,
+    videos: task.refVideos.length,
+    audios: task.refAudios.length,
+  };
 }
 
 async function failTask(
@@ -170,6 +187,7 @@ async function prepareFreshSnapshot(task: HydratedGenerationTask): Promise<Execu
     graph,
     option: target.option,
     capability: target.capability,
+    requiredMediaCounts: requiredMediaCountsOfTask(task, target.capability),
   });
   if (!selection.route) {
     if (selection.hadCandidates) {
@@ -263,6 +281,7 @@ async function resumeSnapshot(
     option: target.option,
     capability: target.capability,
     excludedRouteIds: excluded,
+    requiredMediaCounts: requiredMediaCountsOfTask(task, target.capability),
   });
   if (!selection.route) {
     await failTask(task, ROUTE_UNAVAILABLE_MESSAGE, "generation.route_unavailable", "route_unavailable");
@@ -328,10 +347,32 @@ async function resolveSnapshotReferences(
   const imagesInput = rawRefs?.refImages ? [...rawRefs.refImages] : task.refImages;
   const videosInput = rawRefs?.refVideos ? [...rawRefs.refVideos] : task.refVideos;
   const audiosInput = rawRefs?.refAudios ? [...rawRefs.refAudios] : task.refAudios;
+  const caps = snapshot.capability === "text" ? snapshot.textCapabilities ?? defaultTextCapabilities() : null;
+  if (
+    caps &&
+    !textCapabilitiesSatisfyInput(caps, {
+      images: imagesInput.length,
+      videos: videosInput.length,
+      audios: audiosInput.length,
+    })
+  ) {
+    throw new GenerationFailureError(
+      "当前文本模型未开启对应输入能力或素材数量超出限制",
+      "generation.model_unavailable",
+    );
+  }
   try {
-    const images = await resolveRefImages(imagesInput, snapshot.refDelivery.image);
-    const videos = await resolveRefVideo(videosInput, snapshot.refDelivery.video);
-    const audios = await resolveRefAudio(audiosInput, snapshot.refDelivery.audio);
+    const images = caps
+      ? await resolveRefImages(imagesInput, snapshot.refDelivery.image, caps.input.images.maxImageBytes)
+      : await resolveRefImages(imagesInput, snapshot.refDelivery.image);
+    const videos = caps
+      ? await resolveRefVideo(videosInput, snapshot.refDelivery.video, caps.input.videos.maxVideoBytes)
+      : await resolveRefVideo(videosInput, snapshot.refDelivery.video);
+    const audios = caps
+      ? caps.request.audioInput === "input_audio"
+        ? await resolveRefAudioInput(audiosInput, caps.input.audios.maxAudioBytes)
+        : await resolveRefAudio(audiosInput, snapshot.refDelivery.audio, caps.input.audios.maxAudioBytes)
+      : await resolveRefAudio(audiosInput, snapshot.refDelivery.audio);
     return { images, videos, audios };
   } catch (err: unknown) {
     if (err instanceof GenerationFailureError) throw err;
@@ -456,6 +497,7 @@ async function switchRouteAfterRejection(
     option: target.option,
     capability,
     excludedRouteIds: excluded,
+    requiredMediaCounts: requiredMediaCountsOfTask(task, capability),
   });
   if (!selection.route) {
     logEvent("executor", { stage: "fallback_exhausted", taskId: task.id });
@@ -759,6 +801,7 @@ async function runAttempt(
       prompt: task.prompt,
       config: task.config,
       refs,
+      thinkingLevel: task.thinkingLevel,
     });
   } catch (err: unknown) {
     if (err instanceof GenerationFailureError) {
@@ -770,6 +813,15 @@ async function runAttempt(
     return { kind: "done" };
   }
   if (signal.aborted) return abortAttempt(task, "request_build_aborted");
+
+  if (snapshot.capability === "text") {
+    const caps = snapshot.textCapabilities ?? defaultTextCapabilities();
+    const estimatedInput = estimateTextRequestBodyTokens(request.body, caps);
+    if (estimatedInput > textInputBudget(caps.limits)) {
+      await failTask(task, "文本输入超出模型上下文预算", "generation.context_exceeded", "context_exceeded");
+      return { kind: "done" };
+    }
+  }
 
   // 端点有效格式为 multipart 即走 multipart，即使没有文件类映射（文本类映射按文本 Part 发送）
   const multipart = request.format === "multipart";
@@ -860,7 +912,9 @@ async function runAttempt(
       resolvedRefs: {
         images: refs.images,
         videos: refs.videos,
-        audios: refs.audios,
+        audios: refs.audios.map((item) =>
+          typeof item === "string" ? item : `data:audio/${item.format};base64,${item.data}`,
+        ),
       },
       refDelivery: snapshot.refDelivery,
       ...(multipart

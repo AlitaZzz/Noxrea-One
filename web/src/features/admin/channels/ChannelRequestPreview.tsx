@@ -52,6 +52,7 @@ export function ChannelRequestPreview({
     protocol: draft.protocol,
     paramSchema: effectiveSchema,
     videoModes: draft.videoModes,
+    textCapabilities: draft.textCapabilities,
     executionConfig: draft.executionConfig,
     constantsText: draft.constantsText,
     previewVideoMode: previewMode,

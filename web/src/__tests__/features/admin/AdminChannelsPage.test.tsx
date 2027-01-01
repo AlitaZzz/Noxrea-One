@@ -10,6 +10,7 @@ import {
   type ChannelsSnapshot,
   type CustomParamField,
   defaultChannelSchema,
+  defaultTextCapabilities,
   defaultVideoModes,
   type ExecutionRouteRecord,
   type ModelOptionRecord,
@@ -107,6 +108,7 @@ function channelModel(
     enabled: true,
     paramSchema: defaultChannelSchema(capability, upstreamModelKey),
     videoModes: capability === "video" ? defaultVideoModes() : null,
+    textCapabilities: capability === "text" ? defaultTextCapabilities() : null,
     executionConfig: buildExecutionTemplate(protocol, capability, upstreamModelKey),
     createdAt: TS,
     updatedAt: TS,
@@ -1234,9 +1236,9 @@ describe("AdminChannelsPage 渠道模型列表", () => {
 
     const text = within(rowOf("gpt-4o-mini"));
     expect(text.getByText("OpenAI 文本")).toBeInTheDocument();
-    expect(text.getByText("开放 3 项参数")).toBeInTheDocument();
+    expect(text.getByText("开放 0 项参数")).toBeInTheDocument();
     expect(text.getByText("映射完整")).toBeInTheDocument();
-    expect(text.getByText("已映射 3 个字段")).toBeInTheDocument();
+    expect(text.getByText("已映射 0 个字段")).toBeInTheDocument();
     expect(text.getByText("1 个端点覆盖")).toBeInTheDocument();
     expect(text.getByText("未被对外模型引用")).toBeInTheDocument();
     expect(text.getByText("已停用")).toBeInTheDocument();
@@ -1878,6 +1880,11 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
     expect(screen.getByRole("combobox", { name: "协议" })).toHaveTextContent(
       "OpenAI 文本（openai-chat）",
     );
+    expect(screen.getByRole("combobox", { name: "参考图片" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "参考视频" })).toBeInTheDocument();
+    const audioDelivery = screen.getByRole("combobox", { name: "参考音频" });
+    expect(audioDelivery).toBeInTheDocument();
+    expect(audioDelivery).toBeDisabled();
     fireEvent.mouseDown(tabOf("前台能力"), { button: 0 });
     fireEvent.mouseDown(tabOf("基本"), { button: 0 });
 
@@ -1915,27 +1922,67 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
       protocol: "openai-chat",
       enabled: true,
       videoModes: null,
+      textCapabilities: defaultTextCapabilities(),
       executionConfig: {
         version: 1,
         endpoints: { "text.completions": "/chat/completions" },
         constants: { source: "admin" },
       },
     });
-    expect(
-      payload.executionConfig.mappings.map(
-        (mapping) => `${mapping.source}->${mapping.target}:${mapping.kind}`,
-      ),
-    ).toEqual([
-      "temperature->temperature:single",
-      "maxTokens->max_tokens:single",
-      "stream->stream:single",
-    ]);
+    expect(payload.executionConfig.mappings).toEqual([]);
     expect(payload.paramSchema).toEqual(CM_TXT.paramSchema);
     await waitFor(() =>
       expect(mocks.feedback.message.success).toHaveBeenCalledWith("已保存渠道模型 gpt-4o-mini"),
     );
     await waitForClosedDialogs();
     expect(mocks.getChannelsSnapshot).toHaveBeenCalledTimes(2);
+  });
+
+  it("文本渠道模型输入能力默认关闭，可开启配置并保存；参数映射页签隐藏", async () => {
+    renderPage();
+    await waitForChannelsData();
+    openStep(1);
+
+    fireEvent.click(rowOf("gpt-4o-mini"));
+    expect(screen.queryByRole("tab", { name: "参数映射" })).toBeNull();
+    fireEvent.mouseDown(tabOf("前台能力"), { button: 0 });
+    expect(screen.getByText("输入能力")).toBeInTheDocument();
+    const switchEl = screen.getByRole("switch", { name: "图片理解" });
+    expect(switchEl).toHaveAttribute("aria-checked", "false");
+    expect(screen.queryByRole("spinbutton", { name: "最多图片数" })).toBeNull();
+
+    fireEvent.click(switchEl);
+    expect(switchEl).toHaveAttribute("aria-checked", "true");
+    const maxImages = screen.getByRole("spinbutton", { name: "最多图片数" });
+    const maxBytes = screen.getByRole("spinbutton", { name: "单张图片大小上限" });
+    expect(maxImages).toHaveValue("4");
+    expect(maxBytes).toHaveValue("10");
+    fireEvent.change(maxImages, { target: { value: "6" } });
+    fireEvent.change(maxBytes, { target: { value: "20" } });
+    expect(maxImages).toHaveValue("6");
+    expect(maxBytes).toHaveValue("20");
+
+    mocks.updateChannelModel.mockResolvedValue({ channelModel: CM_TXT });
+    fireEvent.click(within(activeDialog()).getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(mocks.updateChannelModel).toHaveBeenCalledTimes(1));
+    const payload = mocks.updateChannelModel.mock.calls[0]![1] as ChannelModelWriteInput;
+    const expectedCaps = defaultTextCapabilities();
+    expectedCaps.input.images = { maxImages: 6, maxImageBytes: 20 * 1024 * 1024 };
+    expect(payload.textCapabilities).toEqual(expectedCaps);
+  });
+
+  it("文本模型音频上游格式位于基本页签；input_audio 时参考音频发送方式不生效", async () => {
+    renderPage();
+    await waitForChannelsData();
+    openStep(1);
+
+    fireEvent.click(rowOf("gpt-4o-mini"));
+    fireEvent.mouseDown(tabOf("前台能力"), { button: 0 });
+    fireEvent.click(screen.getByRole("switch", { name: "音频理解" }));
+    expect(screen.queryByRole("combobox", { name: "音频上游格式" })).toBeNull();
+    fireEvent.mouseDown(tabOf("基本"), { button: 0 });
+    expect(screen.getByRole("combobox", { name: "音频上游格式" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "参考音频" })).toBeDisabled();
   });
 
   it("保存时自动展开前台能力并定位到无效字段，修改后清除错误", async () => {
@@ -2222,7 +2269,7 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "添加" }));
 
     expect(
-      await within(dialog).findByText("字段键与内置字段或保留名冲突，请更换"),
+      await within(dialog).findByText("字段键与内置字段、保留名或文本模型保留键冲突，请更换"),
     ).toBeInTheDocument();
     expect(keyInput).toHaveAttribute("aria-invalid", "true");
     expect(byId("cm-custom-param-key-error")).toHaveAttribute("role", "alert");
@@ -2230,7 +2277,7 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
     expect(mocks.updateChannelModel).not.toHaveBeenCalled();
 
     fireEvent.change(keyInput, { target: { value: "output_format" } });
-    expect(within(dialog).queryByText("字段键与内置字段或保留名冲突，请更换")).toBeNull();
+    expect(within(dialog).queryByText("字段键与内置字段、保留名或文本模型保留键冲突，请更换")).toBeNull();
     expect(keyInput).not.toHaveAttribute("aria-invalid");
   });
 

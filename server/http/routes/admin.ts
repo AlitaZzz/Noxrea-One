@@ -606,6 +606,7 @@ router.put("/api/admin/channel-models/:id", async (c) => {
         enabled: body.data.enabled,
         paramSchema: body.data.paramSchema,
         videoModes: body.data.videoModes,
+        textCapabilities: body.data.textCapabilities,
         executionConfig: body.data.executionConfig,
       },
     );

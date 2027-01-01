@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   buildExecutionTemplate,
   defaultChannelSchema,
+  defaultTextCapabilities,
   materializeParamSchema,
   type ChannelModelRecord,
   type ChannelRecord,
@@ -67,6 +68,7 @@ const CHANNEL_MODEL: ChannelModelRecord = {
   enabled: true,
   paramSchema: defaultChannelSchema("video", "sora-2"),
   videoModes: { supported: ["text_to_video", "image_to_video"], default: "image_to_video", limits: {} },
+  textCapabilities: null,
   executionConfig: EXECUTION_CONFIG,
   createdAt: "2026-01-01T00:00:00.000Z",
   updatedAt: "2026-01-01T00:00:00.000Z",
@@ -168,6 +170,7 @@ describe("buildExecutionSnapshot", () => {
       videoMode: "image_to_video",
       executionConfig: EXECUTION_CONFIG,
       paramSchema: materializeParamSchema("video", CHANNEL_MODEL.paramSchema),
+      textCapabilities: null,
       route: { id: "route-1", priority: 10, weight: 3 },
       channelModelId: "cm-1",
       channelId: "ch-1",
@@ -355,6 +358,29 @@ describe("旧快照兼容与渠道名投影", () => {
     const parsed = parseExecutionSnapshot(JSON.stringify(legacy));
     expect(parsed).not.toBeNull();
     expect(parsed?.channel.name).toBeUndefined();
+  });
+
+  it("旧快照忽略 inputCapabilities：文本按 textCapabilities 缺失保守默认，非文本保持 null", () => {
+    const legacyText = {
+      ...sampleSnapshot(),
+      capability: "text",
+      protocol: "openai-chat",
+      videoMode: null,
+      textCapabilities: null,
+      inputCapabilities: { version: 99, broken: true },
+    };
+    const parsedText = parseExecutionSnapshot(JSON.stringify(legacyText));
+    expect(parsedText).not.toBeNull();
+    expect(parsedText?.textCapabilities).toEqual(defaultTextCapabilities());
+    expect(parsedText && "inputCapabilities" in parsedText).toBe(false);
+
+    const legacyVideo = {
+      ...sampleSnapshot(),
+      inputCapabilities: { version: 1, images: { maxImages: 2, maxImageBytes: 1024 } },
+    };
+    const parsedVideo = parseExecutionSnapshot(JSON.stringify(legacyVideo));
+    expect(parsedVideo?.textCapabilities).toBeNull();
+    expect(parsedVideo && "inputCapabilities" in parsedVideo).toBe(false);
   });
 
   it("projectExecutionSnapshotChannel 仅投影 channelId 与冻结渠道名", () => {

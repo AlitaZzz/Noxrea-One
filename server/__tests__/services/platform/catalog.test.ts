@@ -8,6 +8,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   buildExecutionTemplate,
   defaultChannelSchema,
+  defaultTextCapabilities,
+  publicTextCapabilitiesOf,
   type ChannelModelRecord,
   type ChannelRecord,
   type ExecutionRouteRecord,
@@ -61,6 +63,7 @@ function channelModel(input: {
   enabled?: boolean;
   paramSchema?: ParamSchema;
   videoModes?: ChannelModelRecord["videoModes"];
+  textCapabilities?: ChannelModelRecord["textCapabilities"];
 }): ChannelModelRecord {
   const key = input.upstreamModelKey ?? `upstream-${input.id}`;
   return {
@@ -78,6 +81,12 @@ function channelModel(input: {
           ? { supported: ["text_to_video", "image_to_video"], default: "image_to_video", limits: {} }
           : null,
     executionConfig: buildExecutionTemplate(input.protocol, input.capability, key),
+    textCapabilities:
+      input.textCapabilities !== undefined
+        ? input.textCapabilities
+        : input.capability === "text"
+          ? defaultTextCapabilities()
+          : null,
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
   };
@@ -220,7 +229,15 @@ describe("buildCatalogEntries", () => {
     expect(image).toMatchObject({ code: "image-public", name: "模型-image-public", capability: "image", description: "描述-image-public" });
     expect(image.options.map((o) => o.id)).toEqual(["opt-ok"]);
     const imageOption = image.options[0]!;
-    expect(Object.keys(imageOption).sort()).toEqual(["description", "id", "name", "schema", "tags", "videoModes"]);
+    expect(Object.keys(imageOption).sort()).toEqual([
+      "description",
+      "id",
+      "name",
+      "schema",
+      "tags",
+      "textCapabilities",
+      "videoModes",
+    ]);
     expect(imageOption).toEqual({
       id: "opt-ok",
       name: "选项-opt-ok",
@@ -228,6 +245,7 @@ describe("buildCatalogEntries", () => {
       tags: ["快速"],
       schema: imageOption.schema,
       videoModes: null,
+      textCapabilities: null,
     });
     expect(imageOption.schema.fields.map((f) => f.key)).toEqual(["quality", "n"]);
 
@@ -237,6 +255,34 @@ describe("buildCatalogEntries", () => {
       default: "image_to_video",
       limits: {},
     });
+  });
+
+  it("文本选项的 textCapabilities 取可用线路最保守交集，混合不支持线路则关闭", () => {
+    const capsA = defaultTextCapabilities();
+    capsA.input.images = { maxImages: 4, maxImageBytes: 8 * 1024 * 1024 };
+    const capsB = defaultTextCapabilities();
+    capsB.input.images = { maxImages: 2, maxImageBytes: 5 * 1024 * 1024 };
+    const closed = defaultTextCapabilities();
+    const graph: RuntimeCatalogGraph = {
+      channels: [channel("ch-1"), channel("ch-2"), channel("ch-3")],
+      channelModels: [
+        channelModel({ id: "cm-a", channelId: "ch-1", capability: "text", protocol: "openai-chat", textCapabilities: capsA }),
+        channelModel({ id: "cm-b", channelId: "ch-2", capability: "text", protocol: "openai-chat", textCapabilities: capsB }),
+        channelModel({ id: "cm-c", channelId: "ch-3", capability: "text", protocol: "openai-chat", textCapabilities: closed }),
+      ],
+      models: [
+        model("text-cap", "text", [
+          option("opt-intersect", [route("r-a", "cm-a"), route("r-b", "cm-b")]),
+          option("opt-mixed", [route("r-a2", "cm-a"), route("r-c", "cm-c")]),
+        ]),
+      ],
+      connections: {},
+    };
+    const entry = buildCatalogEntries(graph).find((item) => item.code === "text-cap")!;
+    const expected = defaultTextCapabilities();
+    expected.input.images = { maxImages: 2, maxImageBytes: 5 * 1024 * 1024 };
+    expect(entry.options.find((o) => o.id === "opt-intersect")?.textCapabilities).toEqual(publicTextCapabilitiesOf(expected));
+    expect(entry.options.find((o) => o.id === "opt-mixed")?.textCapabilities).toEqual(publicTextCapabilitiesOf(closed));
   });
 
   it("模型下无任何可用选项或模型停用时整体不出现（text-empty / image-disabled）", () => {

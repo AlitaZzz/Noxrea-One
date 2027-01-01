@@ -213,6 +213,7 @@ export const adminChannelModelSaveSchema = z.object({
   enabled: z.boolean(),
   paramSchema: z.unknown(),
   videoModes: z.unknown().optional(),
+  textCapabilities: z.unknown().optional(),
   executionConfig: z.unknown(),
 });
 

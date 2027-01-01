@@ -2,7 +2,7 @@
  * 生成面板的目录解析与字段状态（图片 / 视频 / 文本面板共用）。
  *
  * - 模型目录来自全局唯一的 useModelCatalogStore（GET /api/models）；
- * - 当前选项按统一回退链解析：持久化 optionId → 该能力上次使用的选项 → 目录首项；
+ * - 当前选项只读节点持久化的 optionId（创建 / 归一化边界已写入具体模型，不做展示层回退）；
  * - 参数展示与提交统一走共享 param-fields（ParamField.key 语义）。
  */
 
@@ -22,18 +22,28 @@ import { useModelCatalogStore } from "@/lib/model-catalog-store";
 import type { ChannelCapability } from "@/lib/types/models";
 
 import { writeGenSettings } from "../shared/gen-settings";
-import { resolveModelKey } from "../shared/last-model";
 import { modelsForCapability, toModelSelectorGroups } from "../shared/model-catalog";
 
 export function useGenerationCatalog(
   capability: ChannelCapability,
   persistedModelKey: string | undefined,
 ) {
+  const { t } = useTranslation();
   const catalog = useModelCatalogStore((s) => s.models);
   const allModels = useMemo(() => modelsForCapability(catalog, capability), [catalog, capability]);
-  const modelKey = resolveModelKey(persistedModelKey, capability, allModels);
+  const modelKey = persistedModelKey && allModels.some((m) => m.value === persistedModelKey)
+    ? persistedModelKey
+    : "";
   const selected = useMemo(() => allModels.find((m) => m.value === modelKey), [allModels, modelKey]);
-  const groups = useMemo(() => toModelSelectorGroups(allModels), [allModels]);
+  const groups = useMemo(
+    () =>
+      toModelSelectorGroups(allModels, {
+        image: String(t("model.inputCapability.image")),
+        video: String(t("model.inputCapability.video")),
+        audio: String(t("model.inputCapability.audio")),
+      }),
+    [allModels, t],
+  );
   const fields = useMemo<ParamField[]>(
     () => (selected ? parameterFieldsOf(selected.schema) : []),
     [selected],

@@ -282,7 +282,8 @@
     "smartReference": {
       "candidate": "引用「{{query}}」→ {{label}}",
       "candidateAria": "引用{{label}}"
-    }
+    },
+    "refsUnsupported": "当前模型不支持部分参考素材或数量超出限制"
   },
   "notifications": {
     "title": "通知",
@@ -336,6 +337,16 @@
     "avatarSaved": "头像已保存",
     "avatarFailed": "头像保存失败",
     "avatarLoadFailed": "头像图片加载失败",
+    "agentAvatarTitle": "Agent 角色入口",
+    "agentAvatarDescription": "显示在画布右下角的 Agent 入口图片，上传后按账号同步。",
+    "uploadAgentAvatar": "上传图片",
+    "restoreDefaultAgentAvatar": "恢复默认",
+    "agentAvatarHint": "支持 PNG / WebP / JPG，按原比例压缩，长边不超过 512px；GIF 保留动图原文件，不超过 2MB 且长边不超过 1024px；透明底效果最好。",
+    "agentAvatarGifTooLarge": "GIF 文件不能超过 2MB",
+    "agentAvatarGifDimensionsTooLarge": "GIF 图片长边不能超过 1024px",
+    "agentAvatarUploaded": "角色图片已上传，保存修改后生效",
+    "agentAvatarLoadFailed": "角色图片读取失败，请选择有效的图片文件",
+    "agentAvatarUploadFailed": "角色图片上传失败",
     "login": {
       "title": "登录",
       "subtitle": "欢迎回到 {{name}}",
@@ -622,7 +633,6 @@
   },
   "agent": {
     "title": "Agent",
-    "drawerDescription": "与 Agent 对话并管理历史会话。",
     "createSessionFailed": "创建会话失败",
     "loadHistoryFailed": "加载历史失败",
     "loadSessionsFailed": "加载历史列表失败",
@@ -648,33 +658,19 @@
     "stopAria": "停止",
     "emptySubtitle": "从灵感碎片，到完整世界",
     "composerPlaceholder": "描述你的想法，例如「画布上建三个文本节点连起来」",
+    "questionFreeTextAria": "补充内容",
+    "questionFreeTextPlaceholder": "输入补充内容",
+    "questionSkip": "跳过",
+    "questionSubmit": "提交",
+    "toolArgs": "参数",
+    "toolResult": "结果",
     "modelLoadFailed": "模型列表加载失败，点击重试",
     "detailTruncated": "…(已截断)",
-    "skipped": "未执行",
-    "detail": "详情",
     "thinking": "思考中…",
-    "confirmExecuted": "已确认执行 {{executed}} 项操作，跳过 {{skipped}} 项",
-    "confirmExecutedAll": "已确认执行 {{executed}} 项操作",
-    "confirmCancelled": "已取消，未执行任何操作",
-    "executedCount": "执行了 {{count}} 个操作",
     "nodeTypeFallback": "节点",
-    "confirmTitle": "Agent 请求确认",
-    "arrangeCanvasDetail": "将重新整理画布上全部节点的布局（可用「撤销此轮」恢复）",
-    "confirmDeleteNodes": "将删除 {{count}} 个节点（连线一并移除）",
-    "confirmDeleteEdges": "将删除 {{count}} 条连线",
-    "confirmGeneric": "此操作需要你的确认",
-    "confirmExecute": "确认执行",
     "tool": {
-      "createNode": "新建节点",
-      "createNodeN": "新建 {{count}} 个节点（{{summary}}）",
-      "kindCount": "{{name}}×{{count}}",
-      "listSeparator": "、",
-      "updateNode": "更新节点「{{label}}」",
-      "updateNodePlain": "更新节点",
       "deleteNodeN": "删除 {{count}} 个节点",
       "deleteNode": "删除节点",
-      "connectN": "创建 {{count}} 条连线",
-      "connect": "创建连线",
       "deleteEdgesN": "删除 {{count}} 条连线",
       "deleteEdges": "删除连线",
       "copyNodeLabeled": "复制节点「{{label}}」",
@@ -697,6 +693,28 @@
       "readNodes": "读取节点内容",
       "readNodesList": "读取节点内容：{{labels}}{{more}}",
       "readNodesMore": " 等 {{count}} 个节点"
+    },
+    "closeAria": "关闭 Agent 面板",
+    "generationModeAria": "生成方式",
+    "generationManual": "手动生成",
+    "generationAuto": "自动生成",
+    "generationAutoHint": "自动生成会产生费用",
+    "generationAutoConfirmTitle": "开启自动生成？",
+    "generationAutoConfirmDescription": "自动生成允许 Agent 直接提交图片 / 视频生成任务，将使用节点当前选择的模型、参数与数量并产生相应费用。提交后的生成任务不可撤销。",
+    "generationAutoConfirmAction": "确认开启",
+    "generationModeSaveFailed": "生成方式保存失败",
+    "reasoning": "思考过程",
+    "generationManualDescription": "创作 Agent 每次生成前询问",
+    "generationAutoDescription": "创作 Agent 可直接消耗积分",
+    "collapseAria": "收起 Agent 面板",
+    "launcherAria": "打开 Agent",
+    "attachmentAria": "添加参考素材",
+    "attachmentLimit": "该类型参考素材数量已达上限",
+    "noAttachments": "画布中没有可附加的素材节点",
+    "attachmentKind": {
+      "image": "图片",
+      "video": "视频",
+      "audio": "音频"
     }
   },
   "video": {
@@ -1068,7 +1086,8 @@
       "quota_exceeded": "存储空间已满，无法添加新内容",
       "submit_failed": "提交生成任务失败",
       "no_task_id": "服务端未返回任务 ID",
-      "timeline_not_synced": "生成已阻断：请先把当前时间线修改写回节点。"
+      "timeline_not_synced": "生成已阻断：请先把当前时间线修改写回节点。",
+      "context_exceeded": "文本输入超出模型上下文预算"
     },
     "param": {
       "options_invalid": "参数选项值无效，请检查后重试"
@@ -1091,15 +1110,18 @@
       "download_timeout": "生成结果下载超时",
       "download_expired": "上游下载链接已失效",
       "interrupted_retry_exhausted": "任务多次执行中断，重试预算已耗尽，请重新发起生成",
-      "reference_unavailable": "参考素材无法读取或已失效，请重新上传后重试"
+      "reference_unavailable": "参考素材无法读取或已失效，请重新上传后重试",
+      "context_exceeded": "文本输入超出模型上下文预算"
     },
     "agent": {
       "session_not_found": "会话不存在",
       "session_project_mismatch": "会话不属于当前项目，请刷新后重试",
       "session_id_required": "缺少 sessionId",
       "model_unavailable": "当前没有可用的文本模型",
+      "input_unavailable": "当前文本模型不支持所附素材或数量超出限制",
       "upstream_failed": "模型调用失败，请稍后重试",
-      "request_failed": "请求失败"
+      "request_failed": "请求失败",
+      "context_exceeded": "当前需求与上下文超出模型输入预算，请缩小范围后重试"
     },
     "canvas": {
       "missing_type_param": "缺少 type 查询参数",
@@ -1112,7 +1134,8 @@
       "mutation_id_reused": "画布保存请求重复使用了不同的内容",
       "object_missing": "画布中的节点或连线已不存在",
       "object_conflict": "画布中的节点或连线已存在",
-      "invalid_operation": "画布保存内容不合法"
+      "invalid_operation": "画布保存内容不合法",
+      "snapshot_stale": "画布内容已发生变化，请刷新后重试"
     },
     "assets": {
       "invalid_folder_id": "分类 ID 非法",
@@ -3373,6 +3396,17 @@
         "tabCapability": "前台能力",
         "tabMapping": "参数映射",
         "tabPreview": "请求预览",
+        "inputCapability": {
+          "title": "输入能力",
+          "description": "声明该文本模型可接受的图片输入及限制；默认关闭。",
+          "imagesLabel": "图片理解",
+          "imagesHint": "开启后允许向该模型提交图片或参考图。",
+          "maxImagesLabel": "最多图片数",
+          "maxImagesUnit": "张",
+          "maxImageBytesLabel": "单张图片大小上限",
+          "maxImageBytesUnit": "MiB",
+          "disabledHint": "图片输入未开启，带图片的请求会被明确拒绝。"
+        },
         "basicTitle": "模型与协议",
         "upstreamKeyLabel": "上游模型 Key",
         "upstreamKeyHint": "发送给上游的模型标识（model 字段），同渠道内唯一。",
@@ -3404,7 +3438,95 @@
         "keyDuplicate": "当前渠道已存在模型 {{key}}",
         "capabilityLocked": "该模型被对外模型引用（{{names}}），无法切换为不匹配的能力；请先在对外模型中移除引用。",
         "constantsInvalid": "固定上游字段必须是 JSON 对象（字符串值）。",
-        "save": "保存"
+        "save": "保存",
+        "textCapability": {
+          "inputTitle": "输入能力",
+          "inputDescription": "声明该文本模型可接受的图片 / 视频 / 音频输入及限制；默认全部关闭。",
+          "audioInputLabel": "音频上游格式",
+          "audioInputHint": "决定发送给上游的音频内容段格式：input_audio 使用纯 base64 + format（仅 wav / mp3，不支持外链 URL，参考音频发送方式不生效）；audio_url 使用 URL 或 data URL，由参考音频发送方式控制。",
+          "audioInput": {
+            "input_audio": "input_audio（纯 base64 + format）",
+            "audio_url": "audio_url（URL / data URL）"
+          },
+          "images": {
+            "label": "图片理解",
+            "hint": "开启后允许向该模型提交图片或参考图。",
+            "maxCountLabel": "最多图片数",
+            "countUnit": "张",
+            "maxBytesLabel": "单张图片大小上限",
+            "bytesUnit": "MiB",
+            "disabledHint": "图片输入未开启，带图片的请求会被明确拒绝。"
+          },
+          "videos": {
+            "label": "视频理解",
+            "hint": "开启后允许向该模型提交视频参考。",
+            "maxCountLabel": "最多视频数",
+            "countUnit": "个",
+            "maxBytesLabel": "单个视频大小上限",
+            "bytesUnit": "MiB",
+            "disabledHint": "视频输入未开启，带视频的请求会被明确拒绝。"
+          },
+          "audios": {
+            "label": "音频理解",
+            "hint": "开启后允许向该模型提交音频参考。",
+            "maxCountLabel": "最多音频数",
+            "countUnit": "个",
+            "maxBytesLabel": "单个音频大小上限",
+            "bytesUnit": "MiB",
+            "disabledHint": "音频输入未开启，带音频的请求会被明确拒绝。"
+          },
+          "limitsTitle": "上下文与输出限制",
+          "limitsDescription": "用于上下文预算裁剪与服务端输出上限；保存时要求输入预算不少于 1024 token。",
+          "contextWindowLabel": "上下文窗口 Token",
+          "maxOutputLabel": "最大输出 Token",
+          "thinkingTitle": "思考等级",
+          "thinkingDescription": "选择预设后在草稿展开为完整适配器配置；前台只看到归一化档位。",
+          "presetLabel": "预设",
+          "noThinking": "不支持",
+          "customPreset": "自定义配置",
+          "adapterLabel": "适配器",
+          "adapter": {
+            "none": "不支持",
+            "openai-effort": "OpenAI effort（reasoning_effort）",
+            "thinking-type": "thinking.type 开关",
+            "enable-flag": "enable_thinking 开关",
+            "model-suffix": "模型名后缀"
+          },
+          "levelsLabel": "支持档位",
+          "defaultLabel": "默认档位",
+          "followUpstream": "跟随上游（不发送）",
+          "level": {
+            "off": "关闭",
+            "minimal": "极低",
+            "low": "低",
+            "medium": "中",
+            "high": "高",
+            "max": "最高"
+          },
+          "levelValue": "{{level}} 取值",
+          "levelBudget": "{{level}} 预算（token）",
+          "levelSuffix": "{{level}} 模型后缀",
+          "effortFieldLabel": "强度字段",
+          "offBehaviorLabel": "关闭时",
+          "offBehavior": {
+            "omit": "省略字段",
+            "none": "写 none"
+          },
+          "onValueLabel": "开启时 thinking.type",
+          "budgetFieldLabel": "预算字段",
+          "noneOption": "不写入",
+          "disabledHint": "未启用思考等级，不向上游发送任何思考参数。",
+          "presets": {
+            "openai-gpt5": "OpenAI GPT-5.x",
+            "openai-o": "OpenAI o 系列",
+            "deepseek": "DeepSeek",
+            "qwen-hybrid": "Qwen 混合思考",
+            "qwen-budget": "Qwen 思考预算",
+            "thinking-type-toggle": "豆包 / Kimi / GLM 开关",
+            "openrouter": "OpenRouter 统一参数",
+            "model-suffix": "模型名后缀（NewAPI 等网关）"
+          }
+        }
       },
       "mapping": {
         "sectionTitle": "前台参数到上游请求的映射",
@@ -3466,7 +3588,10 @@
           "inherit": "跟随系统默认（{{current}}）",
           "url": "始终发送签名 URL",
           "base64": "始终内嵌 Base64",
-          "hint": "系统默认发送方式为 {{current}}；按素材类型可单独覆盖为签名 URL 或内嵌 Base64。URL 方式上游需能访问素材地址；Base64 方式不依赖上游网络可达性，但请求体更大。"
+          "hint": "系统默认发送方式为 {{current}}；按素材类型可单独覆盖为签名 URL 或内嵌 Base64。URL 方式上游需能访问素材地址；Base64 方式不依赖上游网络可达性，但请求体更大。",
+          "inputAudioHint": "当前音频上游格式为 input_audio：参考音频始终读取原始字节（仅 wav / mp3，不支持外链 URL），此发送方式不生效；如需按 URL / Base64 发送，请将「音频上游格式」改为 audio_url。",
+          "audioDisabledHint": "音频理解未开启，参考音频发送方式不生效；开启音频理解后可配置音频上游格式。",
+          "inactiveSuffix": "（不生效）"
         },
         "advanced": {
           "title": "高级配置（端点覆盖 / 固定上游字段）",
@@ -4123,11 +4248,13 @@
         "video_modes_required": "视频能力至少需要选择一个视频模式",
         "fallback": "校验未通过，请检查输入",
         "custom_param_key_invalid": "字段键需以小写字母开头，可含字母、数字与下划线，长度 1–40 个字符",
-        "custom_param_key_reserved": "字段键与内置字段或保留名冲突，请更换",
+        "custom_param_key_reserved": "字段键与内置字段、保留名或文本模型保留键冲突，请更换",
         "custom_param_label_invalid": "中英文名称均必填，且各不超过 32 个字符",
         "custom_param_option_label_invalid": "第 {{position}} 个选项的中英文标签需同时填写，且各为 1–32 个字符",
         "custom_param_max_length_invalid": "最大长度需为 1–8192 的整数",
-        "custom_param_key_conflict": "字段键与固定上游字段或参数映射写入的顶层字段冲突，请更换"
+        "custom_param_key_conflict": "字段键与固定上游字段或参数映射写入的顶层字段冲突，请更换",
+        "text_capabilities_invalid": "文本模型能力配置无效",
+        "exec_constants_reserved": "固定上游字段不得使用服务端保留键：{{key}}"
       },
       "customParamTypes": {
         "select": "下拉选择",
@@ -4457,6 +4584,25 @@
       "openNav": "打开导航",
       "expand": "展开侧栏",
       "collapse": "收起侧栏"
+    }
+  },
+  "thinking": {
+    "selectAria": "选择思考等级",
+    "auto": "默认",
+    "levels": {
+      "off": "关闭",
+      "minimal": "极低",
+      "low": "低",
+      "medium": "中",
+      "high": "高",
+      "max": "最高"
+    }
+  },
+  "model": {
+    "inputCapability": {
+      "image": "图片",
+      "video": "视频",
+      "audio": "音频"
     }
   }
 }

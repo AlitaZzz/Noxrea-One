@@ -19,6 +19,8 @@ export interface SubmitGenerationTaskBody {
   params?: Record<string, unknown>;
   /** 视频模式（仅 video，live 且匹配参考素材） */
   videoMode?: string;
+  /** 文本思考档位请求意图 */
+  thinkingLevel?: string;
   refImages?: string[];
   refAudios?: string[];
   refVideos?: string[];

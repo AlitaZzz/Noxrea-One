@@ -4,9 +4,11 @@
  * 视频模式与素材约束；任何不合法输入映射到规则约定的错误码。
  */
 import {
+  estimateTextInputTokens,
   normalizeSchemaParams,
   resolveVideoSubmissionMode,
   schemaAllowsRefImages,
+  textCapabilitiesSatisfyInput,
   videoMaterialCounts,
 } from "@leosa/shared/channels";
 
@@ -14,8 +16,19 @@ import type { GenerateTaskInput } from "@server/schemas/generate-task";
 import { resolveSubmitTarget } from "./catalog";
 
 export type SubmissionValidationResult =
-  | { ok: true; modelCode: string; optionId: string; prompt: string; config: Record<string, unknown> }
-  | { ok: false; status: 400 | 422; errorCode: "generate.model_unavailable" | "generate.invalid_params" };
+  | {
+      ok: true;
+      modelCode: string;
+      optionId: string;
+      prompt: string;
+      config: Record<string, unknown>;
+      thinkingLevel: string | null;
+    }
+  | {
+      ok: false;
+      status: 400 | 422;
+      errorCode: "generate.model_unavailable" | "generate.invalid_params" | "generate.context_exceeded";
+    };
 
 function count(value: unknown[] | undefined): number {
   return value?.length ?? 0;
@@ -47,12 +60,18 @@ export async function validateGenerateSubmission(
   const counts = videoMaterialCounts({ refImages, refAudios, refVideos });
 
   if (target.capability === "video") {
+    if (input.thinkingLevel !== undefined) {
+      return { ok: false, status: 422, errorCode: "generate.invalid_params" };
+    }
     const mode = resolveVideoSubmissionMode(target.summary.videoModes, input.videoMode, counts);
     if (!mode.ok) {
       return { ok: false, status: 422, errorCode: "generate.invalid_params" };
     }
     config.videoMode = mode.videoMode;
   } else {
+    if (input.thinkingLevel !== undefined && target.capability !== "text") {
+      return { ok: false, status: 422, errorCode: "generate.invalid_params" };
+    }
     if (input.videoMode !== undefined) {
       return { ok: false, status: 422, errorCode: "generate.invalid_params" };
     }
@@ -60,10 +79,33 @@ export async function validateGenerateSubmission(
       if (count(refImages) > 0 && !schemaAllowsRefImages(target.summary.schema)) {
         return { ok: false, status: 422, errorCode: "generate.invalid_params" };
       }
+      if (count(refAudios) > 0 || count(refVideos) > 0) {
+        return { ok: false, status: 422, errorCode: "generate.invalid_params" };
+      }
     }
-    // 非视频（image / text）不接受音频、视频素材；text 的 refImages 为任务级多模态输入
-    if (count(refAudios) > 0 || count(refVideos) > 0) {
-      return { ok: false, status: 422, errorCode: "generate.invalid_params" };
+    if (target.capability === "text") {
+      if (
+        !textCapabilitiesSatisfyInput(target.summary.textCapabilities, {
+          images: count(refImages),
+          videos: count(refVideos),
+          audios: count(refAudios),
+        })
+      ) {
+        return { ok: false, status: 422, errorCode: "generate.invalid_params" };
+      }
+      const minInputBudget = target.summary.minInputBudget ?? 0;
+      const estimatedInput = estimateTextInputTokens({
+        prompt: input.prompt ?? "",
+        mediaCounts: {
+          images: count(refImages),
+          videos: count(refVideos),
+          audios: count(refAudios),
+        },
+        extra: config,
+      });
+      if (estimatedInput > minInputBudget) {
+        return { ok: false, status: 422, errorCode: "generate.context_exceeded" };
+      }
     }
   }
 
@@ -73,5 +115,6 @@ export async function validateGenerateSubmission(
     optionId: target.option.id,
     prompt: input.prompt ?? "",
     config,
+    thinkingLevel: target.capability === "text" ? input.thinkingLevel ?? "auto" : null,
   };
 }

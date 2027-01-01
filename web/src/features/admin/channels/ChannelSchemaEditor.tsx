@@ -5,6 +5,7 @@ import {
   type ChannelCapability,
   cloneData,
   type CustomParamField,
+  defaultTextCapabilities,
   draftVideoModes,
   effectiveParamSchemaFieldOrder,
   materializeParamSchema,
@@ -64,6 +65,7 @@ import {
   customParamFieldSummary,
 } from "./channel-custom-param-form";
 import { ChannelCustomParamDialog } from "./ChannelCustomParamDialog";
+import { ChannelInputCapabilityEditor } from "./ChannelInputCapabilityEditor";
 import {
   addCustomParamField,
   type ChannelModelDraft,
@@ -104,6 +106,8 @@ interface Props {
   updateDraft: DraftUpdater;
   schemaFieldError: ChannelSchemaFieldError | null;
   videoModesError: ChannelVideoModesError | null;
+  inputCapabilityError?: string | null;
+  inputCapabilityErrorPath?: string | null;
   localError: LocalSchemaError | null;
   onLocalErrorChange: (error: LocalSchemaError | null) => void;
   openFields: ReadonlySet<string>;
@@ -646,7 +650,7 @@ function VideoModesEditor({
                     isDefault ? (
                       <Badge
                         variant="outline"
-                        className="gap-0.5 border-sky-500/30 bg-sky-500/10 px-1.5 font-normal text-sky-700 dark:text-sky-300"
+                        className="gap-0.5 border-info/30 bg-info/10 px-1.5 font-normal text-info "
                       >
                         <CheckOutlined className="size-3" />
                         {t("admin.channels.schemaEditor.defaultMode")}
@@ -706,6 +710,8 @@ export function ChannelSchemaEditor({
   updateDraft,
   schemaFieldError,
   videoModesError,
+  inputCapabilityError = null,
+  inputCapabilityErrorPath = null,
   localError,
   onLocalErrorChange,
   openFields,
@@ -904,6 +910,14 @@ export function ChannelSchemaEditor({
 
   return (
     <div className="space-y-4">
+      {capability === "text" ? (
+        <ChannelInputCapabilityEditor
+          capabilities={draft.textCapabilities ?? defaultTextCapabilities()}
+          onChange={(next) => updateDraft((prev) => ({ ...prev, textCapabilities: next }))}
+          error={inputCapabilityError}
+          errorPath={inputCapabilityErrorPath}
+        />
+      ) : null}
       {capability === "video" ? (
         <VideoModesEditor
           draft={draft}
@@ -1113,10 +1127,11 @@ export function ChannelSchemaEditor({
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4 px-4">
-          <div className="space-y-2">
-            <div className="text-xs font-medium text-muted-foreground">
-              {t("admin.channels.channelModelSheet.addParamsBuiltin")}
-            </div>
+          {canonicalList.length > 0 ? (
+            <div className="space-y-2">
+              <div className="text-xs font-medium text-muted-foreground">
+                {t("admin.channels.channelModelSheet.addParamsBuiltin")}
+              </div>
             {availableCanonical.length ? (
               <div className="divide-y rounded-lg border">
                 {availableCanonical.map((item) => {
@@ -1157,12 +1172,13 @@ export function ChannelSchemaEditor({
                   );
                 })}
               </div>
-            ) : (
-              <FieldDescription className="text-xs leading-relaxed">
-                {t("admin.channels.channelModelSheet.addParamsBuiltinEmpty")}
-              </FieldDescription>
-            )}
-          </div>
+              ) : (
+                <FieldDescription className="text-xs leading-relaxed">
+                  {t("admin.channels.channelModelSheet.addParamsBuiltinEmpty")}
+                </FieldDescription>
+              )}
+            </div>
+          ) : null}
 
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">

@@ -36,6 +36,7 @@ const CATALOG: PublicModelCatalogEntry[] = [{
     tags: [],
     schema: { version: 1, fields: [] },
     videoModes: { supported: ["text_to_video"], default: "text_to_video", limits: {} },
+    textCapabilities: null,
   }],
 }];
 

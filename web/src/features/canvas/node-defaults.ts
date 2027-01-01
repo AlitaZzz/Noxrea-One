@@ -5,7 +5,7 @@
  */
 import type { NodeCreateContext } from "@/features/canvas/registry/node-definition";
 import { createNodeOfType, getNodeDefinition, getNodeIdPrefix } from "@/features/canvas/registry/node-registry";
-import { resolveModelDefaultField } from "@/features/canvas/shared/model-defaults";
+import { resolveDefaultModelKey, resolveModelDefaultField } from "@/features/canvas/shared/model-defaults";
 import { createNodeId } from "@/features/canvas/shared/node-id-registry";
 import { ratioToNodeSize } from "@/features/canvas/shared/ratio-size-pure";
 import type {
@@ -22,6 +22,17 @@ import { NODE_TYPE } from "@/lib/constants";
 
 const uid = createNodeId;
 
+/** 节点创建即把生效模型写入 genSettings.modelKey（单一事实源）；目录未就绪时留空，由归一化补齐。 */
+function materializeModelKey(node: AnyNode): AnyNode {
+  const definition = getNodeDefinition(node.type);
+  if (!definition?.generationKind) return node;
+  const data = node.data as { genSettings?: { modelKey?: string } };
+  if (!data.genSettings || data.genSettings.modelKey) return node;
+  const modelKey = resolveDefaultModelKey(definition.generationKind);
+  if (!modelKey) return node;
+  return { ...node, data: { ...node.data, genSettings: { ...data.genSettings, modelKey } } } as AnyNode;
+}
+
 /** 通用创建入口：按节点定义创建，并为空媒体节点补上模型默认比例占位尺寸（定义本身不读全局 store）。 */
 export function createDefaultNode(type: string, ctx: NodeCreateContext): AnyNode {
   const definition = getNodeDefinition(type);
@@ -30,16 +41,16 @@ export function createDefaultNode(type: string, ctx: NodeCreateContext): AnyNode
     (type === NODE_TYPE.IMAGE || type === NODE_TYPE.VIDEO) &&
     !ctx.src &&
     ctx.placeholderSize === undefined;
-  return createNodeOfType(type, {
+  return materializeModelKey(createNodeOfType(type, {
     ...ctx,
     ...(needsPlaceholder
       ? { placeholderSize: placeholderSizeFor(type === NODE_TYPE.VIDEO ? "video" : "image") }
       : {}),
-  });
+  }));
 }
 
 export function createTextNode(position: { x: number; y: number }): TextNode {
-  return createNodeOfType(NODE_TYPE.TEXT, { position }) as TextNode;
+  return materializeModelKey(createNodeOfType(NODE_TYPE.TEXT, { position })) as TextNode;
 }
 
 function placeholderSizeFor(kind: "image" | "video"): { width: number; height: number } | null {

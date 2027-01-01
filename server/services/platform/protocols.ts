@@ -11,6 +11,7 @@ import {
   type ChannelCapability,
   type MultipartPartPlan,
   type RequestBodyFormat,
+  type ResolvedTextAudioRef,
   type VideoModes,
 } from "@leosa/shared/channels";
 
@@ -51,7 +52,7 @@ function b64MimeFor(capability: ChannelCapability): string {
 export interface ResolvedTaskReferences {
   images: string[];
   videos: string[];
-  audios: string[];
+  audios: ResolvedTextAudioRef[];
 }
 
 export interface TaskUpstreamRequest {
@@ -70,6 +71,7 @@ export function buildTaskUpstreamRequest(
     prompt: string;
     config: Record<string, unknown>;
     refs: ResolvedTaskReferences;
+    thinkingLevel?: string | null;
   },
 ): TaskUpstreamRequest {
   const values: Record<string, unknown> = { ...task.config };
@@ -88,11 +90,14 @@ export function buildTaskUpstreamRequest(
     protocol: snapshot.protocol,
     upstreamModelKey: snapshot.upstreamModelKey,
     videoModes,
+    textCapabilities: snapshot.textCapabilities,
     executionConfig: snapshot.executionConfig,
     paramSchema: snapshot.paramSchema,
     videoMode: snapshot.videoMode,
     prompt: task.prompt,
     values,
+    refs: task.refs,
+    thinkingLevel: task.thinkingLevel ?? "auto",
     hasRefImages,
   });
 
@@ -277,6 +282,36 @@ export function extractSseDelta(data: string): string {
   const delta = (choices[0]?.delta as Record<string, unknown> | undefined)?.content;
   if (typeof delta === "string") return delta;
   if (typeof choices[0]?.text === "string") return choices[0].text as string;
+  return "";
+}
+
+/** 提取 OpenAI 兼容流式 reasoning / thinking 增量（DeepSeek 等使用 reasoning_content）。 */
+export function extractSseReasoning(data: string): string {
+  let json: Record<string, unknown>;
+  try {
+    json = JSON.parse(data) as Record<string, unknown>;
+  } catch {
+    return "";
+  }
+  const choices = json?.choices as Array<Record<string, unknown>> | undefined;
+  if (!Array.isArray(choices)) return "";
+  const delta = choices[0]?.delta as Record<string, unknown> | undefined;
+  for (const key of ["reasoning_content", "reasoning", "thinking"]) {
+    const value = delta?.[key];
+    if (typeof value === "string" && value) return value;
+  }
+  return "";
+}
+
+/** 提取非流式响应中的 reasoning 文本。 */
+export function extractChatCompletionReasoning(data: unknown): string {
+  const choices = (data as { choices?: Array<Record<string, unknown>> } | null)?.choices;
+  if (!Array.isArray(choices)) return "";
+  const message = choices[0]?.message as Record<string, unknown> | undefined;
+  for (const key of ["reasoning_content", "reasoning", "thinking"]) {
+    const value = message?.[key];
+    if (typeof value === "string" && value) return value;
+  }
   return "";
 }
 

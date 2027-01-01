@@ -7,6 +7,7 @@ import {
   channelModelById,
   type ChannelsSnapshot,
   cloneData,
+  defaultTextCapabilities,
   defaultVideoModes,
   draftVideoModes,
   type ExecutionMapping,
@@ -95,6 +96,7 @@ function withCompatibleReferenceSnapshot(
 type ModelSaveError =
   | { scope: "basic"; field: ChannelModelBasicField; message: string }
   | { scope: "schema"; fieldKey: string | null; message: string }
+  | { scope: "inputCapability"; message: string; path?: string }
   | { scope: "videoModes"; modeKey: string | null; message: string }
   | { scope: "mapping"; source: string | null; message: string }
   | { scope: "advanced"; kind: "constants" | "endpoint" | "endpoints"; endpointKey?: string; message: string }
@@ -141,7 +143,9 @@ export function ChannelModelSheet({
     setDraft((prev) => (prev ? updater(prev) : prev));
     setActionError(null);
     setFieldError((prev) =>
-      prev && (prev.scope === "schema" || prev.scope === "videoModes") ? null : prev,
+      prev && (prev.scope === "schema" || prev.scope === "videoModes" || prev.scope === "inputCapability")
+        ? null
+        : prev,
     );
   };
 
@@ -174,7 +178,10 @@ export function ChannelModelSheet({
     switch (error.scope) {
       case "basic":
         setActiveTab("basic");
-        targetId = CHANNEL_BASIC_FIELD_IDS[error.field];
+        targetId =
+          error.field === "audioInput" && !(draft.capability === "text" && (draft.textCapabilities?.input.audios.maxAudios ?? 0) > 0)
+            ? "cm-ref-delivery-section"
+            : CHANNEL_BASIC_FIELD_IDS[error.field];
         break;
       case "schema": {
         setActiveTab("capability");
@@ -193,6 +200,16 @@ export function ChannelModelSheet({
         } else {
           targetId = "cm-schema-fields";
         }
+        break;
+      }
+      case "inputCapability": {
+        setActiveTab("capability");
+        const path = error.path ?? "";
+        targetId = path.startsWith("limits")
+          ? "cm-text-limits"
+          : path.startsWith("thinking")
+            ? "cm-text-thinking"
+            : "cm-input-capability";
         break;
       }
       case "videoModes": {
@@ -247,6 +264,13 @@ export function ChannelModelSheet({
         return { scope: "basic", field: "protocol", message };
       }
       return { scope: "basic", field: "key", message };
+    }
+    if (code === "text_capabilities.invalid") {
+      const path = typeof issue.params?.path === "string" ? issue.params.path : undefined;
+      if (path === "request" || path?.startsWith("request.")) {
+        return { scope: "basic", field: "audioInput", message };
+      }
+      return { scope: "inputCapability", message, ...(path ? { path } : {}) };
     }
     if (code.startsWith("param.")) {
       const keyParam = issue.params?.key;
@@ -306,7 +330,7 @@ export function ChannelModelSheet({
       }
       return { scope: "videoModes", modeKey: null, message };
     }
-    if (code === "exec.constants_invalid") {
+    if (code === "exec.constants_invalid" || code === "exec.constants_reserved") {
       return { scope: "advanced", kind: "constants", message };
     }
     if (code === "exec.endpoints_invalid") {
@@ -353,6 +377,10 @@ export function ChannelModelSheet({
     fieldError?.scope === "videoModes"
       ? { modeKey: fieldError.modeKey, message: fieldError.message }
       : null;
+  const inputCapabilityError =
+    fieldError?.scope === "inputCapability" ? fieldError.message : null;
+  const inputCapabilityErrorPath =
+    fieldError?.scope === "inputCapability" ? fieldError.path ?? null : null;
   const mappingError: ChannelMappingFieldError | null =
     fieldError?.scope === "mapping"
       ? { source: fieldError.source, message: fieldError.message }
@@ -366,6 +394,7 @@ export function ChannelModelSheet({
         }
       : null;
   const refDeliveryError = fieldError?.scope === "refDelivery" ? fieldError.message : null;
+  const audioInputError = basicError("audioInput");
 
   const resetReferenceDraftState = () => {
     referenceSnapshotsRef.current = {};
@@ -399,6 +428,7 @@ export function ChannelModelSheet({
     setLocalSchemaError(null);
     setCopyFromId("");
     setPreviewVideoMode("");
+    setActiveTab((prev) => (prev === "mapping" && value === "text" ? "capability" : prev));
     updateDraft((prev) => {
       if (prev.capability === value) return prev;
       const next = cloneData(prev);
@@ -413,6 +443,7 @@ export function ChannelModelSheet({
         next.upstreamModelKey,
       );
       next.videoModes = value === "video" ? normalizeVideoModes(defaultVideoModes()) : null;
+      next.textCapabilities = value === "text" ? defaultTextCapabilities() : null;
       return next;
     });
   };
@@ -610,7 +641,9 @@ export function ChannelModelSheet({
               <TabsTrigger value="capability">
                 {t("admin.channels.channelModelSheet.tabCapability")}
               </TabsTrigger>
-              <TabsTrigger value="mapping">{t("admin.channels.channelModelSheet.tabMapping")}</TabsTrigger>
+              {draft.capability !== "text" ? (
+                <TabsTrigger value="mapping">{t("admin.channels.channelModelSheet.tabMapping")}</TabsTrigger>
+              ) : null}
               <TabsTrigger value="preview">{t("admin.channels.channelModelSheet.tabPreview")}</TabsTrigger>
             </TabsList>
           </div>
@@ -626,6 +659,7 @@ export function ChannelModelSheet({
               capabilityError={basicError("capability")}
               protocolError={basicError("protocol")}
               refDeliveryError={refDeliveryError}
+              audioInputError={audioInputError}
               advancedError={advancedError}
               onKeyChange={(value) => {
                 setFieldError((prev) =>
@@ -637,6 +671,28 @@ export function ChannelModelSheet({
               onProtocolChange={changeProtocol}
               onEndpointFormatChange={handleEndpointFormatChange}
               onEnabledChange={(checked) => updateDraft((prev) => ({ ...prev, enabled: checked }))}
+              onAudioInputKindChange={(value) => {
+                setFieldError((prev) =>
+                  prev && (
+                    prev.scope === "inputCapability"
+                    || prev.scope === "refDelivery"
+                    || (prev.scope === "basic" && prev.field === "audioInput")
+                  )
+                    ? null
+                    : prev,
+                );
+                updateDraft((prev) =>
+                  prev.capability === "text" && prev.textCapabilities
+                    ? {
+                        ...prev,
+                        textCapabilities: {
+                          ...prev.textCapabilities,
+                          request: { audioInput: value },
+                        },
+                      }
+                    : prev,
+                );
+              }}
               updateRefDeliveryDraft={updateRefDeliveryDraft}
               updateAdvancedDraft={updateAdvancedDraft}
             />
@@ -651,6 +707,8 @@ export function ChannelModelSheet({
               updateDraft={updateSchemaDraft}
               schemaFieldError={schemaFieldError}
               videoModesError={videoModesError}
+              inputCapabilityError={inputCapabilityError}
+              inputCapabilityErrorPath={inputCapabilityErrorPath}
               localError={localSchemaError}
               onLocalErrorChange={setLocalSchemaError}
               openFields={openFields}
@@ -658,25 +716,27 @@ export function ChannelModelSheet({
             />
           </TabsContent>
 
-          <TabsContent
-            value="mapping"
-            className="scrollbar-ui scrollbar-ui-stable min-h-0 flex-1 overflow-y-auto px-5 py-4"
-          >
-            <ChannelMappingEditor
-              draft={draft}
-              updateDraft={updateMappingDraft}
-              channelModels={snapshot.channelModels}
-              channels={snapshot.channels}
-              copyFromId={copyFromId}
-              onCopyFromIdChange={setCopyFromId}
-              mappingError={mappingError}
-              onConfigCopied={resetReferenceDraftState}
-              onMessage={(kind, text) => {
-                if (kind === "success") message.success(text);
-                else message.info(text);
-              }}
-            />
-          </TabsContent>
+          {draft.capability !== "text" ? (
+            <TabsContent
+              value="mapping"
+              className="scrollbar-ui scrollbar-ui-stable min-h-0 flex-1 overflow-y-auto px-5 py-4"
+            >
+              <ChannelMappingEditor
+                draft={draft}
+                updateDraft={updateMappingDraft}
+                channelModels={snapshot.channelModels}
+                channels={snapshot.channels}
+                copyFromId={copyFromId}
+                onCopyFromIdChange={setCopyFromId}
+                mappingError={mappingError}
+                onConfigCopied={resetReferenceDraftState}
+                onMessage={(kind, text) => {
+                  if (kind === "success") message.success(text);
+                  else message.info(text);
+                }}
+              />
+            </TabsContent>
+          ) : null}
 
           <TabsContent
             value="preview"

@@ -18,6 +18,12 @@ import { modelsForCapability } from "@/features/canvas/shared/model-catalog";
 import { useModelCatalogStore } from "@/lib/model-catalog-store";
 import type { ModelCapability } from "@/lib/types/models";
 
+/** 新建生成节点时写入节点的默认模型（该能力上次使用模型 → 目录首项）；目录未就绪返回空串。 */
+export function resolveDefaultModelKey(capability: ModelCapability): string {
+  const { models: catalog } = useModelCatalogStore.getState();
+  return resolveModelKey(undefined, capability, modelsForCapability(catalog, capability));
+}
+
 /** 有占位框 / 比例默认值的生成能力：仅图像与视频（文本生成没有） */
 type MediaGenKind = Extract<ModelCapability, "image" | "video">;
 

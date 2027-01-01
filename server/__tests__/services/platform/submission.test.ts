@@ -6,12 +6,16 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type {
-  ChannelCapability,
-  ModelOptionRecord,
-  ParamSchema,
-  PublicModelRecord,
-  VideoModes,
+import {
+  defaultTextCapabilities,
+  publicTextCapabilitiesOf,
+  textInputBudget,
+  type ChannelCapability,
+  type ModelOptionRecord,
+  type ParamSchema,
+  type PublicModelRecord,
+  type TextModelCapabilities,
+  type VideoModes,
 } from "@leosa/shared/channels";
 import type { RuntimeCatalogGraph } from "@server/crud/platform-config";
 import type { GenerateTaskInput } from "@server/schemas/generate-task";
@@ -37,14 +41,7 @@ const IMAGE_SCHEMA_WITH_REFS: ParamSchema = {
   version: 1,
   fields: [...IMAGE_SCHEMA.fields, { key: "refImages", label: "参考图", type: "refImages" }],
 };
-const TEXT_SCHEMA: ParamSchema = {
-  version: 1,
-  fields: [
-    { key: "temperature", label: "温度", type: "slider", min: 0, max: 2, step: 0.1, default: 0.7 },
-    { key: "maxTokens", label: "最大输出", type: "number", min: 1, max: 32768, step: 1, default: 1024 },
-    { key: "stream", label: "流式输出", type: "switch", default: true },
-  ],
-};
+const TEXT_SCHEMA: ParamSchema = { version: 1, fields: [] };
 const VIDEO_SCHEMA: ParamSchema = {
   version: 1,
   fields: [
@@ -64,7 +61,9 @@ function target(
   capability: ChannelCapability,
   schema: ParamSchema,
   videoModes: VideoModes | null = null,
+  textCapabilities?: TextModelCapabilities | null,
 ) {
+  const caps = textCapabilities ?? defaultTextCapabilities();
   return {
     model: { code: `${capability}-public` } as PublicModelRecord,
     option: { id: "opt-1" } as ModelOptionRecord,
@@ -74,6 +73,8 @@ function target(
       routes: [],
       schema,
       videoModes: capability === "video" ? (videoModes ?? { supported: [], default: "", limits: {} }) : null,
+      textCapabilities: capability === "text" ? publicTextCapabilitiesOf(caps) : null,
+      minInputBudget: capability === "text" ? textInputBudget(caps.limits) : null,
     },
   };
 }
@@ -109,6 +110,7 @@ describe("validateGenerateSubmission：目标与参数", () => {
       optionId: "opt-1",
       prompt: "",
       config: { quality: "high", n: 1 },
+      thinkingLevel: null,
     });
   });
 
@@ -212,25 +214,52 @@ describe("validateGenerateSubmission：非视频素材", () => {
     ).resolves.toMatchObject({ ok: false, status: 422 });
   });
 
-  it("text 接受 schema 外的 refImages 作为任务级多模态输入，不接受音视频", async () => {
-    mocks.resolveSubmitTarget.mockResolvedValue(target("text", TEXT_SCHEMA));
+  it("text 按三类输入能力校验素材，旧文本参数被拒绝；超预算返回 generate.context_exceeded", async () => {
+    const enabled = defaultTextCapabilities();
+    enabled.input.images = { maxImages: 2, maxImageBytes: 10 * 1024 * 1024 };
+    enabled.input.videos = { maxVideos: 1, maxVideoBytes: 100 * 1024 * 1024 };
+    enabled.input.audios = { maxAudios: 1, maxAudioBytes: 10 * 1024 * 1024 };
+    mocks.resolveSubmitTarget.mockResolvedValue(target("text", TEXT_SCHEMA, null, enabled));
     await expect(
-      validateGenerateSubmission(input({ type: "llm", prompt: "看图", refImages: [IMG, IMG2], params: { temperature: 0.5 } })),
+      validateGenerateSubmission(input({ type: "llm", prompt: "看图", refImages: [IMG, IMG2], params: {} })),
     ).resolves.toEqual({
       ok: true,
       modelCode: "text-public",
       optionId: "opt-1",
       prompt: "看图",
-      config: { temperature: 0.5, maxTokens: 1024, stream: true },
+      config: {},
+      thinkingLevel: "auto",
     });
-    await expect(validateGenerateSubmission(input({ type: "llm", refAudios: [AUD] }))).resolves.toMatchObject({
-      ok: false,
-      status: 422,
-    });
-    await expect(validateGenerateSubmission(input({ type: "llm", refVideos: [VID] }))).resolves.toMatchObject({
-      ok: false,
-      status: 422,
-    });
+    await expect(
+      validateGenerateSubmission(input({ type: "llm", refVideos: [VID], refAudios: [AUD] })),
+    ).resolves.toMatchObject({ ok: true, thinkingLevel: "auto" });
+    await expect(
+      validateGenerateSubmission(input({ type: "llm", refImages: [IMG, IMG2, IMG] })),
+    ).resolves.toMatchObject({ ok: false, status: 422, errorCode: "generate.invalid_params" });
+    await expect(
+      validateGenerateSubmission(input({ type: "llm", refVideos: [VID, VID] })),
+    ).resolves.toMatchObject({ ok: false, status: 422, errorCode: "generate.invalid_params" });
+    mocks.resolveSubmitTarget.mockResolvedValue(target("text", TEXT_SCHEMA));
+    await expect(
+      validateGenerateSubmission(input({ type: "llm", refImages: [IMG] })),
+    ).resolves.toMatchObject({ ok: false, status: 422, errorCode: "generate.invalid_params" });
+    await expect(
+      validateGenerateSubmission(input({ type: "llm", refAudios: [AUD] })),
+    ).resolves.toMatchObject({ ok: false, status: 422 });
+    await expect(
+      validateGenerateSubmission(input({ type: "llm", refVideos: [VID] })),
+    ).resolves.toMatchObject({ ok: false, status: 422 });
+    await expect(
+      validateGenerateSubmission(input({ type: "llm", params: { temperature: 0.5 } })),
+    ).resolves.toMatchObject({ ok: false, status: 422, errorCode: "generate.invalid_params" });
+
+    mocks.resolveSubmitTarget.mockResolvedValue(target("text", TEXT_SCHEMA, null, enabled));
+    await expect(
+      validateGenerateSubmission(input({ type: "llm", prompt: "字".repeat(80000) })),
+    ).resolves.toMatchObject({ ok: false, status: 422, errorCode: "generate.context_exceeded" });
+    await expect(
+      validateGenerateSubmission(input({ type: "llm", thinkingLevel: "high" })),
+    ).resolves.toMatchObject({ ok: true, thinkingLevel: "high" });
   });
 });
 
@@ -248,6 +277,7 @@ describe("validateGenerateSubmission：视频模式与素材", () => {
       optionId: "opt-1",
       prompt: "动",
       config: { ratio: "16:9", seconds: 10, generateAudio: false, videoMode: "image_to_video" },
+      thinkingLevel: null,
     });
     // 默认 image_to_video 但无参考图：素材不匹配
     await expect(validateGenerateSubmission(input({ type: "video" }))).resolves.toMatchObject({ ok: false, status: 422 });

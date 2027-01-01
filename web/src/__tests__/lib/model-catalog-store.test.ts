@@ -32,6 +32,15 @@ const MODEL: PublicModelCatalogEntry = {
     tags: [],
     schema: { version: 1, fields: [] },
     videoModes: null,
+    textCapabilities: {
+      input: {
+        images: { maxImages: 0, maxImageBytes: 0 },
+        videos: { maxVideos: 0, maxVideoBytes: 0 },
+        audios: { maxAudios: 0, maxAudioBytes: 0 },
+      },
+      limits: { contextWindowTokens: 128000, maxOutputTokens: 16384 },
+      thinking: { levels: [], default: "" },
+    },
   }],
 };
 

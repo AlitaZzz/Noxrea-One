@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   buildExecutionTemplate,
   defaultChannelSchema,
+  defaultTextCapabilities,
   type ChannelModelRecord,
   type ChannelRecord,
   type ExecutionRouteRecord,
@@ -42,6 +43,7 @@ function channelModel(id: string, channelId: string, protocol = "openai-image"):
     enabled: true,
     paramSchema: defaultChannelSchema("image", `upstream-${id}`),
     videoModes: null,
+    textCapabilities: null,
     executionConfig: buildExecutionTemplate(protocol, "image", `upstream-${id}`),
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
@@ -168,6 +170,74 @@ describe("selectRouteForOption", () => {
     expect(
       await selectRouteForOption({ graph, option: { ...option, enabled: false }, capability: "image", isCooling }),
     ).toEqual({ route: null, hadCandidates: false });
+  });
+
+  it("文本素材数量按 requiredMediaCounts 过滤线路能力；0 不限制能力", async () => {
+    const textModel = (id: string, maxImages: number, maxVideos = 0, maxAudios = 0): ChannelModelRecord => {
+      const caps = defaultTextCapabilities();
+      caps.input.images = { maxImages, maxImageBytes: maxImages > 0 ? 1024 : 0 };
+      caps.input.videos = { maxVideos, maxVideoBytes: maxVideos > 0 ? 1024 : 0 };
+      caps.input.audios = { maxAudios, maxAudioBytes: maxAudios > 0 ? 1024 : 0 };
+      return {
+        ...channelModel(id, "ch-1", "openai-chat"),
+        capability: "text",
+        paramSchema: defaultChannelSchema("text", `upstream-${id}`),
+        executionConfig: buildExecutionTemplate("openai-chat", "text", `upstream-${id}`),
+        textCapabilities: caps,
+      };
+    };
+    const textGraph = {
+      channels: [channel("ch-1")],
+      channelModels: [
+        textModel("cm-no", 0),
+        textModel("cm-two", 2),
+        textModel("cm-four", 4, 1, 1),
+      ],
+    };
+    const textOption = {
+      enabled: true,
+      routes: [
+        route("r-no", "cm-no", 10, 1),
+        route("r-two", "cm-two", 5, 1),
+        route("r-four", "cm-four", 1, 1),
+      ],
+    };
+    const isCooling = vi.fn(async () => false);
+    expect((await selectRouteForOption({
+      graph: textGraph,
+      option: textOption,
+      capability: "text",
+      requiredMediaCounts: { images: 0, videos: 0, audios: 0 },
+      isCooling,
+    })).route?.id).toBe("r-no");
+    expect((await selectRouteForOption({
+      graph: textGraph,
+      option: textOption,
+      capability: "text",
+      requiredMediaCounts: { images: 1 },
+      isCooling,
+    })).route?.id).toBe("r-two");
+    expect((await selectRouteForOption({
+      graph: textGraph,
+      option: textOption,
+      capability: "text",
+      requiredMediaCounts: { images: 3 },
+      isCooling,
+    })).route?.id).toBe("r-four");
+    expect((await selectRouteForOption({
+      graph: textGraph,
+      option: textOption,
+      capability: "text",
+      requiredMediaCounts: { videos: 1, audios: 1 },
+      isCooling,
+    })).route?.id).toBe("r-four");
+    expect(await selectRouteForOption({
+      graph: textGraph,
+      option: textOption,
+      capability: "text",
+      requiredMediaCounts: { images: 5 },
+      isCooling,
+    })).toEqual({ route: null, hadCandidates: false });
   });
 });
 

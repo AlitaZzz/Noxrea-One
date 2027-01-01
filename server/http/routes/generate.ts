@@ -122,6 +122,7 @@ router.post("/api/generate/task", async (c) => {
     optionId: validated.optionId,
     prompt: validated.prompt,
     config: validated.config,
+    thinkingLevel: validated.thinkingLevel,
     refImages: data.refImages,
     refAudios: data.refAudios,
     refVideos: data.refVideos,

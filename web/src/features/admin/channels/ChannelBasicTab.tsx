@@ -8,9 +8,10 @@ import {
   protocolById,
   type ProtocolEndpointDefinition,
   protocolsForCapability,
-  REF_KINDS,
   type RefDeliveryKind,
+  refDeliveryKindsFor,
   type RequestBodyFormat,
+  type TextAudioInputKind,
 } from "@leosa/shared/channels";
 import { useTranslation } from "react-i18next";
 
@@ -39,7 +40,7 @@ import {
 import type { DraftUpdater } from "./ChannelSchemaEditor";
 import { ProtocolBadge } from "./ChannelsUi";
 
-export type ChannelModelBasicField = "key" | "capability" | "protocol";
+export type ChannelModelBasicField = "key" | "capability" | "protocol" | "audioInput";
 
 export interface ChannelAdvancedFieldError {
   kind: "constants" | "endpoint" | "endpoints";
@@ -54,12 +55,14 @@ interface ChannelBasicTabProps {
   capabilityError: string | null;
   protocolError: string | null;
   refDeliveryError: string | null;
+  audioInputError: string | null;
   advancedError: ChannelAdvancedFieldError | null;
   onKeyChange: (value: string) => void;
   onCapabilityChange: (value: string) => void;
   onProtocolChange: (value: string) => void;
   onEndpointFormatChange: (endpointKey: string, format: RequestBodyFormat) => void;
   onEnabledChange: (checked: boolean) => void;
+  onAudioInputKindChange: (value: TextAudioInputKind) => void;
   updateRefDeliveryDraft: DraftUpdater;
   updateAdvancedDraft: DraftUpdater;
 }
@@ -68,6 +71,7 @@ export const CHANNEL_BASIC_FIELD_IDS: Record<ChannelModelBasicField, string> = {
   key: "cm-upstream-key",
   capability: "cm-capability",
   protocol: "cm-protocol",
+  audioInput: "cm-text-audio-input-kind",
 };
 
 function basicFieldProps(field: ChannelModelBasicField, message: string | null) {
@@ -178,20 +182,21 @@ export function ChannelBasicTab({
   capabilityError,
   protocolError,
   refDeliveryError,
+  audioInputError,
   advancedError,
   onKeyChange,
   onCapabilityChange,
   onProtocolChange,
   onEndpointFormatChange,
   onEnabledChange,
+  onAudioInputKindChange,
   updateRefDeliveryDraft,
   updateAdvancedDraft,
 }: ChannelBasicTabProps) {
   const { t } = useTranslation();
   const protocol =
     protocolById(draft.protocol) ?? protocolById(defaultProtocolForCapability(draft.capability));
-  const refKinds: readonly ("image" | "video" | "audio")[] =
-    draft.capability === "image" ? ["image"] : draft.capability === "video" ? REF_KINDS : [];
+  const refKinds = refDeliveryKindsFor(draft.capability);
   const refDelivery = normalizeRefDelivery(draft.executionConfig.refDelivery);
   const systemShort = refDeliveryShortLabel(t, systemRefDelivery);
   const endpointsError = advancedError?.kind === "endpoints" ? advancedError.message : null;
@@ -200,6 +205,11 @@ export function ChannelBasicTab({
   const referenceFormat = draftReferenceFormat(draft);
   const showRefDeliveryMultipartHint =
     referenceFormat === "multipart" && protocol?.referenceLayout === "field";
+  const textAudioEnabled =
+    draft.capability === "text" && (draft.textCapabilities?.input.audios.maxAudios ?? 0) > 0;
+  const audioInputKind = draft.textCapabilities?.request.audioInput ?? "input_audio";
+  const audioDeliveryInactive =
+    draft.capability === "text" && (!textAudioEnabled || audioInputKind === "input_audio");
 
   return (
     <div className="space-y-4">
@@ -306,7 +316,7 @@ export function ChannelBasicTab({
               <div
                 className={cn(
                   "min-w-0 rounded-lg border px-3 py-2.5 sm:col-span-2",
-                  protocol.status !== "live" && "border-amber-500/35 bg-amber-500/5",
+                  protocol.status !== "live" && "border-warning/35 bg-warning/5",
                 )}
               >
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -324,7 +334,7 @@ export function ChannelBasicTab({
                   {protocolSummaryOf(t, protocol)}
                 </FieldDescription>
                 {protocol.status !== "live" ? (
-                  <FieldDescription className="mt-1 text-xs leading-relaxed text-amber-700 dark:text-amber-300">
+                  <FieldDescription className="mt-1 text-xs leading-relaxed text-warning ">
                     {t("admin.channels.protocolInfo.planned")}
                   </FieldDescription>
                 ) : null}
@@ -348,47 +358,96 @@ export function ChannelBasicTab({
               aria-describedby={refDeliveryError ? "cm-ref-delivery-section-error" : undefined}
               className="grid gap-3 outline-none focus-visible:ring-2 focus-visible:ring-ring sm:grid-cols-2"
             >
-              {refKinds.map((kind) => (
-                <Field key={kind} className="min-w-0 gap-1.5" data-invalid={refDeliveryError ? true : undefined}>
-                  <FieldLabel htmlFor={`cm-ref-delivery-${kind}`} className="text-xs font-medium">
-                    {refKindLabel(t, kind)}
+              {refKinds.map((kind) => {
+                const inactive = kind === "audio" && audioDeliveryInactive;
+                return (
+                  <Field key={kind} className="min-w-0 gap-1.5" data-invalid={refDeliveryError ? true : undefined}>
+                    <FieldLabel htmlFor={`cm-ref-delivery-${kind}`} className="text-xs font-medium">
+                      {refKindLabel(t, kind)}
+                      {inactive ? (
+                        <span className="ml-1 font-normal text-muted-foreground">
+                          {t("admin.channels.mapping.refDelivery.inactiveSuffix")}
+                        </span>
+                      ) : null}
+                    </FieldLabel>
+                    <Select
+                      value={refDelivery[kind]}
+                      disabled={inactive}
+                      onValueChange={(value) =>
+                        updateRefDeliveryDraft((prev) => ({
+                          ...prev,
+                          executionConfig: {
+                            ...prev.executionConfig,
+                            refDelivery: normalizeRefDelivery({
+                              ...(prev.executionConfig.refDelivery ?? {}),
+                              [kind]: value,
+                            }),
+                          },
+                        }))
+                      }
+                    >
+                      <SelectTrigger
+                        id={`cm-ref-delivery-${kind}`}
+                        size="sm"
+                        className="w-full text-xs"
+                        aria-label={refKindLabel(t, kind)}
+                        aria-invalid={refDeliveryError ? true : undefined}
+                        aria-describedby={refDeliveryError ? "cm-ref-delivery-section-error" : undefined}
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="inherit">
+                          {t("admin.channels.mapping.refDelivery.inherit", { current: systemShort })}
+                        </SelectItem>
+                        <SelectItem value="url">{t("admin.channels.mapping.refDelivery.url")}</SelectItem>
+                        <SelectItem value="base64">{t("admin.channels.mapping.refDelivery.base64")}</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    {inactive ? (
+                      <FieldDescription className="text-[11px] leading-relaxed">
+                        {textAudioEnabled
+                          ? t("admin.channels.mapping.refDelivery.inputAudioHint")
+                          : t("admin.channels.mapping.refDelivery.audioDisabledHint")}
+                      </FieldDescription>
+                    ) : null}
+                  </Field>
+                );
+              })}
+              {textAudioEnabled ? (
+                <Field className="min-w-0 gap-1.5" data-invalid={audioInputError ? true : undefined}>
+                  <FieldLabel htmlFor="cm-text-audio-input-kind" className="text-xs font-medium">
+                    {t("admin.channels.channelModelSheet.textCapability.audioInputLabel")}
                   </FieldLabel>
                   <Select
-                    value={refDelivery[kind]}
-                    onValueChange={(value) =>
-                      updateRefDeliveryDraft((prev) => ({
-                        ...prev,
-                        executionConfig: {
-                          ...prev.executionConfig,
-                          refDelivery: normalizeRefDelivery({
-                            ...(prev.executionConfig.refDelivery ?? {}),
-                            [kind]: value,
-                          }),
-                        },
-                      }))
-                    }
+                    value={audioInputKind}
+                    onValueChange={(value) => onAudioInputKindChange(value as TextAudioInputKind)}
                   >
                     <SelectTrigger
-                      id={`cm-ref-delivery-${kind}`}
+                      id="cm-text-audio-input-kind"
                       size="sm"
                       className="w-full text-xs"
-                      aria-label={refKindLabel(t, kind)}
-                      aria-invalid={refDeliveryError ? true : undefined}
-                      aria-describedby={refDeliveryError ? "cm-ref-delivery-section-error" : undefined}
+                      aria-invalid={audioInputError ? true : undefined}
+                      aria-describedby={audioInputError ? "cm-text-audio-input-error" : undefined}
                     >
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="inherit">
-                        {t("admin.channels.mapping.refDelivery.inherit", { current: systemShort })}
+                      <SelectItem value="input_audio">
+                        {t("admin.channels.channelModelSheet.textCapability.audioInput.input_audio")}
                       </SelectItem>
-                      <SelectItem value="url">{t("admin.channels.mapping.refDelivery.url")}</SelectItem>
-                      <SelectItem value="base64">{t("admin.channels.mapping.refDelivery.base64")}</SelectItem>
+                      <SelectItem value="audio_url">
+                        {t("admin.channels.channelModelSheet.textCapability.audioInput.audio_url")}
+                      </SelectItem>
                     </SelectContent>
                   </Select>
+                  <FieldDescription className="text-[11px] leading-relaxed">
+                    {t("admin.channels.channelModelSheet.textCapability.audioInputHint")}
+                  </FieldDescription>
                 </Field>
-              ))}
+              ) : null}
             </div>
+            <AdminFieldError id="cm-text-audio-input-error" message={audioInputError} />
             <AdminFieldError id="cm-ref-delivery-section-error" message={refDeliveryError} />
             {showRefDeliveryMultipartHint ? (
               <FieldDescription className="text-xs leading-relaxed">

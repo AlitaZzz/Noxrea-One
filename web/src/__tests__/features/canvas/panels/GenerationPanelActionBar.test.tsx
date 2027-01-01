@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ModelSelector, type ModelSelectorGroup } from "@/components/model/ModelSelector";
+import { type ParamFieldView } from "@/components/ui/ParamFields";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import GenerationPanelActionBar from "@/features/canvas/panels/GenerationPanelActionBar";
 import { useGenerationPanelState } from "@/features/canvas/panels/use-generation-panel-state";
@@ -43,6 +44,15 @@ const CATALOG: PromptTemplateCatalog = {
 
 const invalidate = () => {};
 
+const SAMPLE_FIELDS: ParamFieldView[] = [{
+  name: "ratio",
+  type: "select",
+  label: "比例",
+  options: [{ value: "1:1", label: "1:1" }],
+  defaultValue: "1:1",
+  formatValue: (value) => String(value),
+}];
+
 function OverlayHarness({ nodeId }: { nodeId: string }) {
   const { presetMenuOpen, setPresetMenuOpen } = useGenerationPanelState(nodeId, true, invalidate);
   return (
@@ -57,8 +67,8 @@ function OverlayHarness({ nodeId }: { nodeId: string }) {
         />
         <GenerationParamsPopover
           hasModel
-          fields={[]}
-          summaryFields={[]}
+          fields={SAMPLE_FIELDS}
+          summaryFields={SAMPLE_FIELDS}
           values={{}}
           onChange={vi.fn()}
         />
@@ -120,5 +130,20 @@ describe("GenerationPanelActionBar", () => {
     rerender(<OverlayHarness nodeId="node-a" />);
 
     expect(screen.getByRole("dialog", { name: "model-selector" })).toBeTruthy();
+  });
+
+  it("无可用字段时不渲染参数入口", () => {
+    const { container } = render(
+      <TooltipProvider>
+        <GenerationParamsPopover
+          hasModel
+          fields={[]}
+          summaryFields={[]}
+          values={{}}
+          onChange={vi.fn()}
+        />
+      </TooltipProvider>,
+    );
+    expect(container.querySelector("button")).toBeNull();
   });
 });

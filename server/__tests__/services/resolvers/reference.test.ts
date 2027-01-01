@@ -43,7 +43,7 @@ vi.mock("@server/services/storage/media-source", () => ({
   acquireMediaFile: mocks.acquire,
 }));
 
-import { resolveRefImages } from "@server/services/resolvers/reference";
+import { resolveRefAudio, resolveRefAudioInput, resolveRefImages, resolveRefVideo } from "@server/services/resolvers/reference";
 import { verifyFileUrlSignature } from "@server/services/storage/file-url-signature";
 import { GenerationFailureError } from "@server/services/tasks/failure";
 import { StorageTraversalError } from "@server/services/storage/backend";
@@ -166,5 +166,62 @@ describe("resolveRefImages（规则 12）", () => {
     mocks.backend = {};
     mocks.acquire.mockRejectedValue(new StorageTraversalError(KEY));
     await expectRefUnavailable(resolveRefImages([KEY], "base64"), "参考素材读取失败");
+  });
+
+  it("maxImageBytes：超过单张大小上限明确失败；未超过正常解析", async () => {
+    mocks.backend = {};
+    await expectRefUnavailable(
+      resolveRefImages(["data:image/png;base64,QUFBQQ=="], "url", 3),
+      "大小上限",
+    );
+    await expect(resolveRefImages(["data:image/png;base64,QUFB"], "url", 3)).resolves.toEqual([
+      "data:image/png;base64,QUFB",
+    ]);
+    await expectRefUnavailable(
+      resolveRefImages([KEY], "base64", CONTENT.length - 1),
+      "大小上限",
+    );
+    await expect(resolveRefImages([KEY], "base64", CONTENT.length)).resolves.toHaveLength(1);
+  });
+
+  it("损坏 / 非法 base64 的 data URL 明确失败，不绕过大小上限", async () => {
+    mocks.backend = {};
+    await expectRefUnavailable(resolveRefImages(["data:image/png;base64,!!!"], "url", 10), "data URL 无效");
+    await expectRefUnavailable(resolveRefImages(["data:image/png;base64,A"], "url", 10), "data URL 无效");
+    await expectRefUnavailable(resolveRefImages(["data:image/png"], "url", 10), "data URL 无效");
+  });
+});
+
+describe("resolveRefAudioInput / 音频视频大小上限", () => {
+  it("data URL 解析为 base64 + format；不支持的格式拒绝", async () => {
+    await expect(resolveRefAudioInput(["data:audio/wav;base64,UklGRg=="], 100)).resolves.toEqual([
+      { data: "UklGRg==", format: "wav" },
+    ]);
+    await expect(resolveRefAudioInput(["data:audio/mpeg;base64,SUQz"], 100)).resolves.toEqual([
+      { data: "SUQz", format: "mp3" },
+    ]);
+    await expectRefUnavailable(resolveRefAudioInput(["data:audio/ogg;base64,T2dn"], 100), "格式不受支持");
+    await expectRefUnavailable(resolveRefAudioInput(["data:audio/wav;base64,!!!"], 100), "data URL 无效");
+    await expectRefUnavailable(resolveRefAudioInput(["data:audio/wav;base64,"], 100), "data URL 无效");
+    await expectRefUnavailable(resolveRefAudioInput(["data:audio/wav;base64,A"], 100), "data URL 无效");
+  });
+
+  it("外部 http(s) URL 明确拒绝；存储 key 按扩展名识别 wav / mp3", async () => {
+    mocks.backend = {};
+    await expectRefUnavailable(resolveRefAudioInput(["https://cdn.example/a.wav"], 100), "不支持外部音频 URL");
+    const mp3File = path.join(path.dirname(fixtureFile), "audio.mp3");
+    await fs.writeFile(mp3File, "mp3-bytes");
+    const key = `01900000-0000-7000-8000-000000000003/ab/${"b".repeat(64)}.mp3`;
+    mocks.acquire.mockResolvedValue({ path: mp3File, release: vi.fn() });
+    await expect(resolveRefAudioInput([key], 100)).resolves.toEqual([
+      { data: Buffer.from("mp3-bytes").toString("base64"), format: "mp3" },
+    ]);
+    await expectRefUnavailable(resolveRefAudioInput([key], 3), "大小上限");
+  });
+
+  it("resolveRefAudio / resolveRefVideo 支持大小上限", async () => {
+    mocks.backend = {};
+    await expectRefUnavailable(resolveRefAudio(["data:audio/wav;base64,QUFBQQ=="], "url", 3), "参考音频超过");
+    await expectRefUnavailable(resolveRefVideo(["data:video/mp4;base64,QUFBQQ=="], "url", 3), "参考视频超过");
   });
 });

@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   buildExecutionTemplate,
   defaultChannelSchema,
+  defaultTextCapabilities,
   type ChannelModelRecord,
   type ChannelRecord,
   type ExecutionRouteRecord,
@@ -37,6 +38,7 @@ const mocks = vi.hoisted(() => ({
   resolveRefImages: vi.fn(),
   resolveRefVideo: vi.fn(),
   resolveRefAudio: vi.fn(),
+  resolveRefAudioInput: vi.fn(),
   safeCompleteTask: vi.fn(),
   safeFailTask: vi.fn(),
   finalizeGeneratedResult: vi.fn(),
@@ -72,6 +74,7 @@ vi.mock("@server/services/resolvers/reference", () => ({
   resolveRefImages: mocks.resolveRefImages,
   resolveRefVideo: mocks.resolveRefVideo,
   resolveRefAudio: mocks.resolveRefAudio,
+  resolveRefAudioInput: mocks.resolveRefAudioInput,
 }));
 vi.mock("@server/services/tasks/terminal", () => ({
   safeCompleteTask: mocks.safeCompleteTask,
@@ -180,6 +183,7 @@ function channelModel(input: {
     enabled: true,
     paramSchema: defaultChannelSchema(capability, input.upstreamModelKey),
     videoModes: null,
+    textCapabilities: capability === "text" ? defaultTextCapabilities() : null,
     executionConfig: input.endpoints
       ? { ...template, endpoints: { ...template.endpoints, ...input.endpoints } }
       : template,
@@ -289,7 +293,7 @@ function makeTextTask(overrides: Partial<HydratedGenerationTask> = {}): Hydrated
     model: "text-public",
     optionId: "opt-t",
     prompt: "你好",
-    config: { temperature: 0.7, maxTokens: 100, stream: true },
+    config: {},
     ...overrides,
   });
 }
@@ -341,6 +345,7 @@ beforeEach(() => {
   mocks.resolveRefImages.mockImplementation(async (refs: string[]) => refs);
   mocks.resolveRefVideo.mockResolvedValue([]);
   mocks.resolveRefAudio.mockResolvedValue([]);
+  mocks.resolveRefAudioInput.mockResolvedValue([]);
   mocks.safeCompleteTask.mockResolvedValue(true);
   mocks.safeFailTask.mockResolvedValue(true);
   mocks.finalizeGeneratedResult.mockResolvedValue(undefined);
@@ -627,6 +632,110 @@ describe("executePlatformSubmission：text 任务", () => {
     mocks.loadRuntimeCatalogGraph.mockResolvedValue(textGraph());
   });
 
+  it("带图片时跳过未开启图片能力的线路并冻结所选线路输入能力；纯文本不受限制", async () => {
+    const disabled = {
+      ...channelModel({ id: "cm-no", channelId: "ch-t", upstreamModelKey: "gpt-4o", capability: "text", protocol: "openai-chat" }),
+      textCapabilities: defaultTextCapabilities(),
+    };
+    const enabledCaps = defaultTextCapabilities();
+    enabledCaps.input.images = { maxImages: 2, maxImageBytes: 5 * 1024 * 1024 };
+    const enabled = {
+      ...channelModel({ id: "cm-yes", channelId: "ch-t2", upstreamModelKey: "gpt-4o-vision", capability: "text", protocol: "openai-chat" }),
+      textCapabilities: enabledCaps,
+    };
+    mocks.loadRuntimeCatalogGraph.mockResolvedValue({
+      channels: [channel("ch-t"), channel("ch-t2")],
+      channelModels: [disabled, enabled],
+      models: [
+        publicModel("text-public", "text", [
+          option("opt-t", [route("r-no", "cm-no", 10), route("r-yes", "cm-yes", 5)]),
+        ]),
+      ],
+      connections: {
+        "ch-t": { id: "ch-t", baseUrl: "https://chat.test/v1", apiKey: "key-t", headers: [], proxyUrl: "" },
+        "ch-t2": { id: "ch-t2", baseUrl: "https://vision.test/v1", apiKey: "key-v", headers: [], proxyUrl: "" },
+      },
+    });
+    mocks.fetchChannel.mockResolvedValue(jsonResponse({ choices: [{ message: { content: "ok" } }] }));
+
+    await run(makeTextTask({ refImages: ["https://cdn.test/a.png"] }));
+    expect(mocks.fetchChannel.mock.calls[0]![0].url).toBe("https://vision.test/v1/chat/completions");
+    expect(stageSnapshotArg().textCapabilities).toEqual(enabledCaps);
+    expect(mocks.resolveRefImages).toHaveBeenCalledWith(["https://cdn.test/a.png"], "url", 5 * 1024 * 1024);
+
+    mocks.fetchChannel.mockClear();
+    mocks.stageTaskSnapshot.mockClear();
+    await run(makeTextTask());
+    expect(mocks.fetchChannel.mock.calls[0]![0].url).toBe("https://chat.test/v1/chat/completions");
+    expect(stageSnapshotArg().textCapabilities).toEqual(defaultTextCapabilities());
+  });
+
+  it("文本任务三类参考按快照能力解析；input_audio 走原始字节，请求体内容段顺序正确", async () => {
+    const caps = defaultTextCapabilities();
+    caps.input.images = { maxImages: 1, maxImageBytes: 1024 };
+    caps.input.videos = { maxVideos: 1, maxVideoBytes: 2048 };
+    caps.input.audios = { maxAudios: 1, maxAudioBytes: 4096 };
+    const cm = {
+      ...channelModel({ id: "cm-chat", channelId: "ch-t", upstreamModelKey: "gpt-4o", capability: "text", protocol: "openai-chat" }),
+      textCapabilities: caps,
+    };
+    mocks.loadRuntimeCatalogGraph.mockResolvedValue({
+      ...textGraph(),
+      channelModels: [cm],
+    });
+    mocks.resolveRefImages.mockResolvedValueOnce(["https://cdn.test/a.png"]);
+    mocks.resolveRefVideo.mockResolvedValueOnce(["https://cdn.test/v.mp4"]);
+    mocks.resolveRefAudioInput.mockResolvedValueOnce([{ data: "UklGRg==", format: "wav" }]);
+    mocks.fetchChannel.mockResolvedValue(jsonResponse({ choices: [{ message: { content: "ok" } }] }));
+
+    await run(makeTextTask({
+      refImages: ["https://cdn.test/a.png"],
+      refVideos: ["https://cdn.test/v.mp4"],
+      refAudios: ["https://cdn.test/a.wav"],
+    }));
+
+    expect(mocks.resolveRefImages).toHaveBeenCalledWith(["https://cdn.test/a.png"], "url", 1024);
+    expect(mocks.resolveRefVideo).toHaveBeenCalledWith(["https://cdn.test/v.mp4"], "url", 2048);
+    expect(mocks.resolveRefAudioInput).toHaveBeenCalledWith(["https://cdn.test/a.wav"], 4096);
+    expect(mocks.resolveRefAudio).not.toHaveBeenCalled();
+    const body = mocks.fetchChannel.mock.calls[0]![0].body as {
+      messages: Array<{ content: Array<{ type: string }> }>;
+    };
+    expect(body.messages[0]!.content.map((part) => part.type)).toEqual([
+      "text",
+      "image_url",
+      "video_url",
+      "input_audio",
+    ]);
+  });
+
+  it("历史快照缺少 textCapabilities 且任务带图时明确失败，不发送上游", async () => {
+    mocks.fetchChannel.mockResolvedValue(jsonResponse({ choices: [{ message: { content: "ok" } }] }));
+    await run(makeTextTask());
+    const snapshot = stageSnapshotArg();
+    const legacy: Record<string, unknown> = { ...snapshot };
+    delete legacy.textCapabilities;
+    mocks.fetchChannel.mockClear();
+    mocks.safeFailTask.mockClear();
+
+    await run(makeTextTask({
+      refImages: ["https://cdn.test/a.png"],
+      executionSnapshot: JSON.stringify(legacy),
+    }));
+    expect(failCall()).toEqual({
+      error: "当前文本模型未开启对应输入能力或素材数量超出限制",
+      errorCode: "generation.model_unavailable",
+    });
+    expect(mocks.fetchChannel).not.toHaveBeenCalled();
+  });
+
+  it("文本任务超出上下文预算时失败 generation.context_exceeded，不发送上游", async () => {
+    mocks.fetchChannel.mockResolvedValue(jsonResponse({ choices: [{ message: { content: "ok" } }] }));
+    await run(makeTextTask({ prompt: "字".repeat(80000) }));
+    expect(failCall()).toMatchObject({ errorCode: "generation.context_exceeded" });
+    expect(mocks.fetchChannel).not.toHaveBeenCalled();
+  });
+
   it("非流式 JSON 文本写入 resultText 并记录提交响应 JSON", async () => {
     mocks.fetchChannel.mockResolvedValue(jsonResponse({ choices: [{ message: { content: "你好世界" } }] }));
     await run(makeTextTask());
@@ -639,12 +748,10 @@ describe("executePlatformSubmission：text 任务", () => {
       body: { choices: [{ message: { content: "你好世界" } }] },
     });
     expect(mocks.fetchChannel.mock.calls[0]![0].url).toBe("https://chat.test/v1/chat/completions");
-    expect(mocks.fetchChannel.mock.calls[0]![0].body).toMatchObject({
+    expect(mocks.fetchChannel.mock.calls[0]![0].body).toEqual({
       model: "gpt-4o",
       messages: [{ role: "user", content: "你好" }],
-      temperature: 0.7,
-      max_tokens: 100,
-      stream: true,
+      max_tokens: 16384,
     });
   });
 

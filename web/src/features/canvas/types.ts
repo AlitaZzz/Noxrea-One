@@ -59,10 +59,12 @@ interface BaseGenSettings {
 /** 文本生成设置 */
 export interface TextGenSettings extends BaseGenSettings {
   kind: "text";
-  /** 目录 schema 参数字段（仅持久化用户实际设置过的值；未设置时回退目录默认值） */
-  temperature?: number;
-  maxTokens?: number;
-  stream?: boolean;
+  /** 参考视频顺序（上游 VIDEO 节点 src） */
+  refVideoOrder?: string[];
+  /** 参考音频顺序（上游 AUDIO 节点 src） */
+  refAudioOrder?: string[];
+  /** 思考档位请求意图（auto / deep / 归一档位） */
+  thinkingLevel?: string;
 }
 
 /** 图片生成设置 */

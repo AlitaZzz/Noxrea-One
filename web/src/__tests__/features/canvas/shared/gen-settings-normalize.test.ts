@@ -28,6 +28,7 @@ function modelOption(over: Partial<CatalogModelOption> & Pick<CatalogModelOption
     optionName: "默认",
     description: "",
     tags: [],
+    textCapabilities: null,
     ...over,
   };
 }
@@ -170,10 +171,12 @@ describe("normalizeGenSettings", () => {
     expect(result?.genSettings?.modelKey).toBe("opt-a");
   });
 
-  it("未持久化的 modelKey 不物化默认值", () => {
+  it("空 modelKey 物化为回退链解析出的模型并写回节点", () => {
+    const result = normalizeGenSettings(imageNode(), imageSettings({ modelKey: "" }), makeCtx());
+    expect(result?.genSettings?.modelKey).toBe("opt-a");
     expect(
-      normalizeGenSettings(imageNode(), imageSettings({ modelKey: undefined }), makeCtx()),
-    ).toBeNull();
+      normalizeGenSettings(imageNode(), imageSettings({ modelKey: undefined }), makeCtx())?.genSettings?.modelKey,
+    ).toBe("opt-a");
   });
 
   it("字段值越界纠偏到默认值，且二次归一化幂等", () => {

@@ -34,6 +34,7 @@ const CATALOG: PublicModelCatalogEntry[] = [
         tags: ["fast"],
         schema: { version: 1, fields: [] },
         videoModes: null,
+        textCapabilities: null,
       },
     ],
   },

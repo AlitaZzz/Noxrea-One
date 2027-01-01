@@ -46,6 +46,7 @@ import {
   buildExecutionTemplate,
   CHANNEL_CATALOG_MAX_ENTRIES,
   defaultChannelSchema,
+  defaultTextCapabilities,
   defaultVideoModes,
   type ChannelCapability,
   type ChannelModelRecord,
@@ -166,6 +167,7 @@ function savePayload(
     enabled: record.enabled,
     paramSchema: record.paramSchema,
     videoModes: record.videoModes,
+    textCapabilities: record.textCapabilities,
     executionConfig: record.executionConfig,
     ...overrides,
   };
@@ -179,6 +181,7 @@ function channelModelAudit(record: ChannelModelRecord) {
     enabled: record.enabled,
     paramSchema: record.paramSchema,
     videoModes: record.videoModes,
+    textCapabilities: record.textCapabilities,
     executionConfig: record.executionConfig,
   };
 }
@@ -875,6 +878,7 @@ describe.skipIf(!databaseTestsEnabled)("渠道模型批量应用（真实 Postgr
     const text = byCapability.get("text")!;
     expect(text.protocol).toBe("openai-chat");
     expect(text.videoModes).toBeNull();
+    expect(text.textCapabilities).toEqual(defaultTextCapabilities());
     expect(text.executionConfig).toEqual(buildExecutionTemplate("openai-chat", "text", "deepseek-chat"));
 
     const snapshot = await getAdminChannelsSnapshot();
@@ -1025,6 +1029,45 @@ describe.skipIf(!databaseTestsEnabled)("渠道模型批量应用（真实 Postgr
 // ── 渠道模型：保存 / 删除 ──
 
 describe.skipIf(!databaseTestsEnabled)("渠道模型保存与删除（真实 PostgreSQL 库）", () => {
+  it("保存：文本模型 textCapabilities 校验、落库与审计；非文本拒绝对象", async () => {
+    const channel = await seedChannel();
+    const textCm = await addChannelModel(channel.id, "deepseek-chat", "text");
+    const imageCm = await addChannelModel(channel.id, "flux-pro", "image");
+    await clearAudits();
+
+    const caps = defaultTextCapabilities();
+    caps.input.images = { maxImages: 4, maxImageBytes: 5 * 1024 * 1024 };
+    const { channelModel } = await updateAdminChannelModel(
+      CTX,
+      textCm.id,
+      savePayload(textCm, { textCapabilities: caps }),
+    );
+    expect(channelModel.textCapabilities).toEqual(caps);
+    const row = await prisma.channelModel.findUniqueOrThrow({ where: { id: textCm.id } });
+    expect(JSON.parse(row.textCapabilities!)).toEqual(caps);
+    const logs = await audits();
+    expect(logs).toHaveLength(1);
+    expect(logs[0]!.after).toMatchObject({ textCapabilities: caps });
+
+    for (const invalid of [
+      undefined,
+      { ...defaultTextCapabilities(), input: { ...defaultTextCapabilities().input, images: { maxImages: 0, maxImageBytes: 1 } } },
+      { ...defaultTextCapabilities(), input: { ...defaultTextCapabilities().input, images: { maxImages: 17, maxImageBytes: 1024 } } },
+    ]) {
+      await expectAdminError(
+        updateAdminChannelModel(CTX, textCm.id, savePayload(textCm, { textCapabilities: invalid })),
+        422,
+        "common.invalid_request",
+      );
+    }
+    await expectAdminError(
+      updateAdminChannelModel(CTX, imageCm.id, savePayload(imageCm, { textCapabilities: caps })),
+      422,
+      "common.invalid_request",
+    );
+    expect(await audits()).toHaveLength(1);
+  });
+
   it("保存渠道模型后清除该渠道模型冷却；保存失败不清除", async () => {
     const channel = await seedChannel();
     const cm = await addChannelModel(channel.id, "deepseek-chat", "text");
@@ -1156,7 +1199,7 @@ describe.skipIf(!databaseTestsEnabled)("渠道模型保存与删除（真实 Pos
 
   it("保存：paramSchema 归一化仅保留字段类型适用属性；类型不一致或 unit 非字符串 → 422 不落库", async () => {
     const channel = await seedChannel();
-    const cm = await addChannelModel(channel.id, "deepseek-chat", "text");
+    const cm = await addChannelModel(channel.id, "sora-2", "video");
     await clearAudits();
 
     const { channelModel } = await updateAdminChannelModel(
@@ -1167,21 +1210,21 @@ describe.skipIf(!databaseTestsEnabled)("渠道模型保存与删除（真实 Pos
           version: 1,
           fields: [
             {
-              key: "temperature",
-              label: "温度",
+              key: "seconds",
+              label: "时长",
               type: "slider",
-              min: 0,
-              max: 2,
-              step: 0.1,
-              default: 0.7,
-              unit: "度",
+              min: 4,
+              max: 30,
+              step: 1,
+              default: 5,
+              unit: "秒",
               options: 5,
             },
             {
-              key: "stream",
-              label: "流式输出",
+              key: "generateAudio",
+              label: "生成音频",
               type: "switch",
-              default: true,
+              default: false,
               options: 5,
               min: "bad",
               unit: { bad: true },
@@ -1193,10 +1236,10 @@ describe.skipIf(!databaseTestsEnabled)("渠道模型保存与删除（真实 Pos
     expect(channelModel.paramSchema).toEqual({
       version: 1,
       fields: [
-        { key: "temperature", label: "温度", type: "slider", min: 0, max: 2, step: 0.1, default: 0.7, unit: "度" },
-        { key: "stream", label: "流式输出", type: "switch", default: true },
+        { key: "seconds", label: "时长", type: "slider", min: 4, max: 30, step: 1, default: 5, unit: "秒" },
+        { key: "generateAudio", label: "生成音频", type: "switch", default: false },
       ],
-      fieldOrder: ["temperature", "stream"],
+      fieldOrder: ["seconds", "generateAudio"],
     });
     expect(await audits()).toHaveLength(1);
     await clearAudits();
@@ -1209,7 +1252,7 @@ describe.skipIf(!databaseTestsEnabled)("渠道模型保存与删除（真实 Pos
         savePayload(cm, {
           paramSchema: {
             version: 1,
-            fields: [{ key: "stream", label: "流式输出", type: "select", options: ["a"], default: "a" }],
+            fields: [{ key: "generateAudio", label: "生成音频", type: "select", options: ["a"], default: "a" }],
           },
         }),
       ),
@@ -1224,7 +1267,7 @@ describe.skipIf(!databaseTestsEnabled)("渠道模型保存与删除（真实 Pos
         savePayload(cm, {
           paramSchema: {
             version: 1,
-            fields: [{ key: "temperature", label: "温度", type: "slider", min: 0, max: 2, step: 0.1, default: 1, unit: 7 }],
+            fields: [{ key: "seconds", label: "时长", type: "slider", min: 4, max: 30, step: 1, default: 5, unit: 7 }],
           },
         }),
       ),
@@ -1370,7 +1413,6 @@ describe.skipIf(!databaseTestsEnabled)("渠道模型保存与删除（真实 Pos
     const channel = await seedChannel();
     // 非 gpt-image 的 openai-image 模板为 ratio 模式，基线本身可通过校验，各用例失败原因互不掩盖
     const cm = await addChannelModel(channel.id, "flux-pro", "image");
-    const textCm = await addChannelModel(channel.id, "deepseek-chat", "text");
     const videoCm = await addChannelModel(channel.id, "sora-2", "video");
     await clearAudits();
     const dbBefore = await prisma.channelModel.findMany({ orderBy: { id: "asc" } });
@@ -1424,11 +1466,13 @@ describe.skipIf(!databaseTestsEnabled)("渠道模型保存与删除（真实 Pos
       ],
       [
         "slider 取值越界",
-        textCm.id,
-        savePayload(textCm, {
+        videoCm.id,
+        savePayload(videoCm, {
           paramSchema: {
-            version: 1,
-            fields: [{ key: "temperature", label: "温度", type: "slider", min: 0, max: 2, step: 0.1, default: 3 }],
+            ...videoCm.paramSchema,
+            fields: videoCm.paramSchema.fields.map((field) =>
+              field.key === "seconds" ? { ...field, default: 999 } : field,
+            ),
           },
         }),
       ],

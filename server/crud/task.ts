@@ -34,6 +34,7 @@ export async function createTask(data: {
   optionId?: string;
   prompt?: string;
   config?: Record<string, unknown>;
+  thinkingLevel?: string | null;
   refImages?: string[];
   refAudios?: string[];
   refVideos?: string[];
@@ -51,6 +52,7 @@ export async function createTask(data: {
       optionId: data.optionId ?? null,
       prompt: data.prompt ?? "",
       config: stringifyJson(data.config ?? {}),
+      thinkingLevel: data.thinkingLevel ?? null,
       refImages: data.refImages ? stringifyJson(data.refImages) : null,
       refAudios: data.refAudios ? stringifyJson(data.refAudios) : null,
       refVideos: data.refVideos ? stringifyJson(data.refVideos) : null,

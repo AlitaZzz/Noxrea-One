@@ -235,6 +235,7 @@ function videoModel(over: { fields?: ParamField[]; videoModes?: VideoModes | nul
       tags: [],
       schema: { version: 1, fields: over.fields ?? DEFAULT_VIDEO_FIELDS },
       videoModes: over.videoModes === undefined ? VIDEO_MODES : over.videoModes,
+      textCapabilities: null,
     }],
   };
 }
@@ -279,14 +280,12 @@ afterEach(() => {
 
 describe("VideoGenerationPanel parameter availability", () => {
   it.each([
-    { hasModels: false, fields: DEFAULT_VIDEO_FIELDS, message: "modelConfig.selectModelForParams" },
-    { hasModels: true, fields: [], message: "modelConfig.emptyParams" },
-  ])("shows $message for the actual catalog state", ({ hasModels, fields, message }) => {
+    { hasModels: false, fields: DEFAULT_VIDEO_FIELDS },
+    { hasModels: true, fields: [] },
+  ])("hides parameter trigger when no model or no available fields ($hasModels / $fields)", ({ hasModels, fields }) => {
     catalogState.models = hasModels ? [videoModel({ fields })] : [];
     const { container } = renderPanel();
-    const trigger = container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!;
-    fireEvent.click(trigger);
-    expect(screen.getByRole("status")).toHaveTextContent(message);
+    expect(container.querySelectorAll('button[aria-haspopup="dialog"]')).toHaveLength(1);
     expect(writeGenSettings).not.toHaveBeenCalled();
   });
 

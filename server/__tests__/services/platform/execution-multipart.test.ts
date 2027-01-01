@@ -143,6 +143,7 @@ function multipartModel(): ChannelModelRecord {
     enabled: true,
     paramSchema: defaultChannelSchema("image", "gpt-image-1"),
     videoModes: null,
+    textCapabilities: null,
     executionConfig,
     createdAt: STARTED.toISOString(),
     updatedAt: STARTED.toISOString(),
@@ -190,6 +191,7 @@ function videoPairModel(pair: [string, string]): ChannelModelRecord {
     enabled: true,
     paramSchema: defaultChannelSchema("video", "sora-2"),
     videoModes: { supported: ["first_last_frame"], default: "first_last_frame", limits: {} },
+    textCapabilities: null,
     executionConfig: {
       ...template,
       requestFormats: { "video.generations": "multipart" as const },

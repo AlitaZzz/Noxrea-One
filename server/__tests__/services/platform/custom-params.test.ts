@@ -19,6 +19,7 @@ vi.mock("@server/core/settings", () => ({
 import {
   buildExecutionTemplate,
   defaultChannelSchema,
+  defaultTextCapabilities,
   type ChannelCapability,
   type ChannelModelRecord,
   type ChannelRecord,
@@ -76,6 +77,7 @@ function channelModel(input: {
     enabled: true,
     paramSchema: input.paramSchema ?? defaultChannelSchema(input.capability, key),
     videoModes: null,
+    textCapabilities: input.capability === "text" ? defaultTextCapabilities() : null,
     executionConfig: input.executionConfig ?? buildExecutionTemplate(input.protocol, input.capability, key),
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",

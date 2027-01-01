@@ -178,6 +178,7 @@ function imageModel(fields: ParamField[]): PublicModelCatalogEntry {
       tags: [],
       schema: { version: 1, fields },
       videoModes: null,
+      textCapabilities: null,
     }],
   };
 }

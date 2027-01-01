@@ -17,6 +17,7 @@ import {
   cloneData,
   defaultChannelSchema,
   defaultProtocolForCapability,
+  defaultTextCapabilities,
   defaultVideoModes,
   effectiveParamSchemaFieldOrder,
   inferCapabilityFromModelKey,
@@ -28,6 +29,7 @@ import {
   normalizeRefDelivery,
   normalizeRequestFormats,
   normalizeTags,
+  normalizeTextCapabilities,
   normalizeVideoModes,
   protocolById,
   pruneExecutionConfigForSchema,
@@ -54,6 +56,7 @@ import {
   type PublicModelWriteInput,
   type SizeCell,
   type SizeTable,
+  type TextModelCapabilities,
   type VideoModeBranch,
   type VideoModes,
 } from "@leosa/shared/channels";
@@ -143,6 +146,7 @@ function channelModelAuditSnapshot(record: ChannelModelRecord): Record<string, u
     enabled: record.enabled,
     paramSchema: record.paramSchema,
     videoModes: record.videoModes,
+    textCapabilities: record.textCapabilities,
     executionConfig: record.executionConfig,
   };
 }
@@ -587,6 +591,7 @@ export async function applyAdminChannelCatalogSelection(
             enabled: true,
             paramSchema: JSON.stringify(defaultChannelSchema(item.capability, item.key)),
             videoModes: item.capability === "video" ? JSON.stringify(defaultVideoModes()) : null,
+            textCapabilities: item.capability === "text" ? JSON.stringify(defaultTextCapabilities()) : null,
             executionConfig: JSON.stringify(buildExecutionTemplate(protocol, item.capability, item.key)),
           },
         });
@@ -624,6 +629,7 @@ export interface AdminChannelModelSaveInput {
   enabled: boolean;
   paramSchema: unknown;
   videoModes?: unknown;
+  textCapabilities?: unknown;
   executionConfig: unknown;
 }
 
@@ -766,6 +772,7 @@ export async function updateAdminChannelModel(
     enabled: input.enabled,
     paramSchema: input.paramSchema as ParamSchema,
     videoModes: input.videoModes as VideoModes | null | undefined,
+    textCapabilities: input.textCapabilities as TextModelCapabilities | null | undefined,
     // 保存前按当前前台能力裁剪像素尺寸对照（清理未开放档位 / 比例的历史残留），再按裁剪后的配置校验与落库
     executionConfig: pruneExecutionConfigForSchema(
       input.executionConfig as ExecutionConfig,
@@ -800,6 +807,8 @@ export async function updateAdminChannelModel(
       const protocol = protocolById(input.protocol)!.id;
       const paramSchema = normalizeParamSchemaForSave(raw.paramSchema, capability);
       const videoModes: VideoModes | null = capability === "video" ? normalizeVideoModes(raw.videoModes) : null;
+      const textCapabilities: TextModelCapabilities | null =
+        capability === "text" ? normalizeTextCapabilities(raw.textCapabilities, { protocol })! : null;
       const config = raw.executionConfig;
       const requestFormats = normalizeRequestFormats(config.requestFormats, protocol);
       const executionConfig: ExecutionConfig = {
@@ -840,6 +849,7 @@ export async function updateAdminChannelModel(
           enabled: input.enabled,
           paramSchema: JSON.stringify(paramSchema),
           videoModes: videoModes ? JSON.stringify(videoModes) : null,
+          textCapabilities: textCapabilities ? JSON.stringify(textCapabilities) : null,
           executionConfig: JSON.stringify(executionConfig),
         },
       });

@@ -28,6 +28,7 @@ export default function GenerationParamsPopover({
   values,
   onChange,
 }: Props) {
+  if (fields.length === 0) return null;
   return (
     <Popover>
       <PopoverTrigger asChild>

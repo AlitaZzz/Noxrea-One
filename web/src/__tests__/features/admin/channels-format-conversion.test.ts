@@ -2,6 +2,7 @@ import {
   buildExecutionTemplate,
   type ChannelModelRecord,
   defaultChannelSchema,
+  defaultTextCapabilities,
   type ExecutionMapping,
 } from "@leosa/shared/channels";
 import { describe, expect, it } from "vitest";
@@ -31,6 +32,7 @@ function modelOf(overrides: Partial<ChannelModelRecord> = {}): ChannelModelRecor
     enabled: true,
     paramSchema: defaultChannelSchema(capability, upstreamModelKey),
     videoModes: null,
+    textCapabilities: capability === "text" ? defaultTextCapabilities() : null,
     executionConfig: buildExecutionTemplate(protocol, capability, upstreamModelKey),
     createdAt: TS,
     updatedAt: TS,

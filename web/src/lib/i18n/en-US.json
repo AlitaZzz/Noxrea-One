@@ -282,7 +282,8 @@
     "smartReference": {
       "candidate": "Reference \"{{query}}\" → {{label}}",
       "candidateAria": "Reference {{label}}"
-    }
+    },
+    "refsUnsupported": "The selected model does not support some reference media or the count exceeds the limit"
   },
   "notifications": {
     "title": "Notifications",
@@ -336,6 +337,16 @@
     "avatarSaved": "Avatar saved",
     "avatarFailed": "Avatar save failed",
     "avatarLoadFailed": "Failed to load avatar image",
+    "agentAvatarTitle": "Agent Character",
+    "agentAvatarDescription": "The Agent launcher shown at the bottom-right of the canvas. Uploaded images sync with your account.",
+    "uploadAgentAvatar": "Upload image",
+    "restoreDefaultAgentAvatar": "Restore default",
+    "agentAvatarHint": "PNG / WebP / JPG are scaled proportionally with a 512px long-edge limit. GIFs are kept animated as-is: max 2MB and 1024px long edge. Transparent backgrounds look best.",
+    "agentAvatarGifTooLarge": "GIF files must be 2MB or smaller",
+    "agentAvatarGifDimensionsTooLarge": "GIF images must be 1024px or smaller on the long edge",
+    "agentAvatarUploaded": "Character image uploaded. Save changes to apply.",
+    "agentAvatarLoadFailed": "Could not read the image. Please choose a valid image file.",
+    "agentAvatarUploadFailed": "Failed to upload the character image",
     "login": {
       "title": "Login",
       "subtitle": "Welcome back to {{name}}",
@@ -622,7 +633,6 @@
   },
   "agent": {
     "title": "Agent",
-    "drawerDescription": "Chat with the Agent and manage conversation history.",
     "createSessionFailed": "Failed to create session",
     "loadHistoryFailed": "Failed to load history",
     "loadSessionsFailed": "Failed to load session list",
@@ -648,33 +658,19 @@
     "stopAria": "Stop",
     "emptySubtitle": "From sparks of inspiration to a complete world",
     "composerPlaceholder": "Describe your idea, e.g. \"Create three text nodes on the canvas and connect them\"",
+    "questionFreeTextAria": "Additional details",
+    "questionFreeTextPlaceholder": "Enter additional details",
+    "questionSkip": "Skip",
+    "questionSubmit": "Submit",
+    "toolArgs": "Arguments",
+    "toolResult": "Result",
     "modelLoadFailed": "Model list failed to load, click to retry",
     "detailTruncated": "…(truncated)",
-    "skipped": "Not executed",
-    "detail": "Details",
     "thinking": "Thinking…",
-    "confirmExecuted": "Executed {{executed}} actions, skipped {{skipped}}",
-    "confirmExecutedAll": "Executed {{executed}} actions",
-    "confirmCancelled": "Cancelled, nothing was executed",
-    "executedCount": "Executed {{count}} actions",
     "nodeTypeFallback": "Node",
-    "confirmTitle": "Agent needs your confirmation",
-    "arrangeCanvasDetail": "The layout of all nodes on the canvas will be rearranged (recoverable via \"Undo this turn\")",
-    "confirmDeleteNodes": "{{count}} nodes will be deleted (connected edges removed as well)",
-    "confirmDeleteEdges": "{{count}} edges will be deleted",
-    "confirmGeneric": "This action needs your confirmation",
-    "confirmExecute": "Confirm",
     "tool": {
-      "createNode": "Create nodes",
-      "createNodeN": "Create {{count}} nodes ({{summary}})",
-      "kindCount": "{{count}} × {{name}}",
-      "listSeparator": ", ",
-      "updateNode": "Update node \"{{label}}\"",
-      "updateNodePlain": "Update node",
       "deleteNodeN": "Delete {{count}} nodes",
       "deleteNode": "Delete nodes",
-      "connectN": "Create {{count}} edges",
-      "connect": "Create edges",
       "deleteEdgesN": "Delete {{count}} edges",
       "deleteEdges": "Delete edges",
       "copyNodeLabeled": "Copy node \"{{label}}\"",
@@ -697,6 +693,28 @@
       "readNodes": "Read node content",
       "readNodesList": "Read node content: {{labels}}{{more}}",
       "readNodesMore": " and {{count}} more nodes"
+    },
+    "closeAria": "Close agent panel",
+    "generationModeAria": "Generation mode",
+    "generationManual": "Manual",
+    "generationAuto": "Auto",
+    "generationAutoHint": "Auto generation incurs charges",
+    "generationAutoConfirmTitle": "Enable auto generation?",
+    "generationAutoConfirmDescription": "Auto generation lets the agent submit image/video generation tasks using the node's current model, parameters, and count. This incurs charges and submitted tasks cannot be undone.",
+    "generationAutoConfirmAction": "Enable",
+    "generationModeSaveFailed": "Failed to save generation mode",
+    "reasoning": "Reasoning",
+    "generationManualDescription": "The agent asks before every generation",
+    "generationAutoDescription": "The agent can spend credits directly",
+    "collapseAria": "Collapse agent panel",
+    "launcherAria": "Open Agent",
+    "attachmentAria": "Add reference media",
+    "attachmentLimit": "The attachment limit for this media type has been reached",
+    "noAttachments": "No attachable media nodes on the canvas",
+    "attachmentKind": {
+      "image": "Image",
+      "video": "Video",
+      "audio": "Audio"
     }
   },
   "video": {
@@ -1068,7 +1086,8 @@
       "quota_exceeded": "Storage quota is full. New content cannot be added",
       "submit_failed": "Failed to submit the generation task",
       "no_task_id": "The server did not return a task ID",
-      "timeline_not_synced": "Generate blocked: sync the current timeline changes to the node first."
+      "timeline_not_synced": "Generate blocked: sync the current timeline changes to the node first.",
+      "context_exceeded": "Text input exceeds the model context budget"
     },
     "param": {
       "options_invalid": "Invalid parameter option value. Please check and try again."
@@ -1091,15 +1110,18 @@
       "download_timeout": "Timed out downloading the generated result",
       "download_expired": "The upstream download link has expired",
       "interrupted_retry_exhausted": "The task was interrupted repeatedly and ran out of retry budget; please generate again",
-      "reference_unavailable": "A reference input could not be read or is no longer available; please upload it again"
+      "reference_unavailable": "A reference input could not be read or is no longer available; please upload it again",
+      "context_exceeded": "Text input exceeds the model context budget"
     },
     "agent": {
       "session_not_found": "Session not found",
       "session_project_mismatch": "Session does not belong to the current project, please refresh",
       "session_id_required": "sessionId is required",
       "model_unavailable": "No text model is currently available",
+      "input_unavailable": "The selected text model does not support the attached media or the count exceeds the limit",
       "upstream_failed": "Model call failed, please try again later",
-      "request_failed": "Request failed"
+      "request_failed": "Request failed",
+      "context_exceeded": "The current request and context exceed the model input budget. Narrow the scope and try again."
     },
     "canvas": {
       "missing_type_param": "Missing 'type' query parameter",
@@ -1112,7 +1134,8 @@
       "mutation_id_reused": "A canvas save request reused the same mutation id with different content.",
       "object_missing": "A canvas node or connection no longer exists.",
       "object_conflict": "A canvas node or connection already exists.",
-      "invalid_operation": "The canvas save content is invalid."
+      "invalid_operation": "The canvas save content is invalid.",
+      "snapshot_stale": "Canvas content changed, please refresh and try again"
     },
     "assets": {
       "invalid_folder_id": "Invalid folder ID",
@@ -3373,6 +3396,17 @@
         "tabCapability": "User-facing capability",
         "tabMapping": "Parameter mapping",
         "tabPreview": "Request preview",
+        "inputCapability": {
+          "title": "Input capabilities",
+          "description": "Declare the image inputs this text model accepts and their limits. Disabled by default.",
+          "imagesLabel": "Image understanding",
+          "imagesHint": "When enabled, images and reference images may be sent to this model.",
+          "maxImagesLabel": "Max images",
+          "maxImagesUnit": "images",
+          "maxImageBytesLabel": "Max image size",
+          "maxImageBytesUnit": "MiB",
+          "disabledHint": "Image input is disabled; requests containing images will be rejected."
+        },
         "basicTitle": "Model & protocol",
         "upstreamKeyLabel": "Upstream model key",
         "upstreamKeyHint": "The model identifier sent upstream (model field); unique within the channel.",
@@ -3404,7 +3438,95 @@
         "keyDuplicate": "Model {{key}} already exists in this channel",
         "capabilityLocked": "This model is referenced by public models ({{names}}) and cannot switch to an incompatible capability. Remove the references in Public models first.",
         "constantsInvalid": "Fixed upstream fields must be a JSON object with string values.",
-        "save": "Save"
+        "save": "Save",
+        "textCapability": {
+          "inputTitle": "Input capabilities",
+          "inputDescription": "Declare the image / video / audio inputs this text model accepts and their limits. Disabled by default.",
+          "audioInputLabel": "Audio upstream format",
+          "audioInputHint": "Defines the audio content block format sent upstream: input_audio uses raw base64 + format (wav / mp3 only, external URLs rejected, and the audio delivery setting is ignored); audio_url uses URL or data URL, controlled by the audio delivery setting.",
+          "audioInput": {
+            "input_audio": "input_audio (raw base64 + format)",
+            "audio_url": "audio_url (URL / data URL)"
+          },
+          "images": {
+            "label": "Image understanding",
+            "hint": "When enabled, images and reference images may be sent to this model.",
+            "maxCountLabel": "Max images",
+            "countUnit": "images",
+            "maxBytesLabel": "Max image size",
+            "bytesUnit": "MiB",
+            "disabledHint": "Image input is disabled; requests containing images will be rejected."
+          },
+          "videos": {
+            "label": "Video understanding",
+            "hint": "When enabled, video references may be sent to this model.",
+            "maxCountLabel": "Max videos",
+            "countUnit": "videos",
+            "maxBytesLabel": "Max video size",
+            "bytesUnit": "MiB",
+            "disabledHint": "Video input is disabled; requests containing videos will be rejected."
+          },
+          "audios": {
+            "label": "Audio understanding",
+            "hint": "When enabled, audio references may be sent to this model.",
+            "maxCountLabel": "Max audios",
+            "countUnit": "audios",
+            "maxBytesLabel": "Max audio size",
+            "bytesUnit": "MiB",
+            "disabledHint": "Audio input is disabled; requests containing audio will be rejected."
+          },
+          "limitsTitle": "Context & output limits",
+          "limitsDescription": "Used for context budget trimming and server output limit; input budget must be at least 1024 tokens.",
+          "contextWindowLabel": "Context window tokens",
+          "maxOutputLabel": "Max output tokens",
+          "thinkingTitle": "Thinking levels",
+          "thinkingDescription": "Choosing a preset expands it into a full adapter configuration in the draft; the front end only sees normalized levels.",
+          "presetLabel": "Preset",
+          "noThinking": "Not supported",
+          "customPreset": "Custom configuration",
+          "adapterLabel": "Adapter",
+          "adapter": {
+            "none": "Not supported",
+            "openai-effort": "OpenAI effort (reasoning_effort)",
+            "thinking-type": "thinking.type switch",
+            "enable-flag": "enable_thinking switch",
+            "model-suffix": "Model name suffix"
+          },
+          "levelsLabel": "Supported levels",
+          "defaultLabel": "Default level",
+          "followUpstream": "Follow upstream (omit)",
+          "level": {
+            "off": "Off",
+            "minimal": "Minimal",
+            "low": "Low",
+            "medium": "Medium",
+            "high": "High",
+            "max": "Max"
+          },
+          "levelValue": "{{level}} value",
+          "levelBudget": "{{level}} budget (tokens)",
+          "levelSuffix": "{{level}} model suffix",
+          "effortFieldLabel": "Effort field",
+          "offBehaviorLabel": "When off",
+          "offBehavior": {
+            "omit": "Omit field",
+            "none": "Write none"
+          },
+          "onValueLabel": "thinking.type when enabled",
+          "budgetFieldLabel": "Budget field",
+          "noneOption": "Do not write",
+          "disabledHint": "Thinking levels are disabled; no thinking parameters are sent upstream.",
+          "presets": {
+            "openai-gpt5": "OpenAI GPT-5.x",
+            "openai-o": "OpenAI o series",
+            "deepseek": "DeepSeek",
+            "qwen-hybrid": "Qwen hybrid thinking",
+            "qwen-budget": "Qwen thinking budget",
+            "thinking-type-toggle": "Doubao / Kimi / GLM switch",
+            "openrouter": "OpenRouter unified parameters",
+            "model-suffix": "Model name suffix (NewAPI and similar gateways)"
+          }
+        }
       },
       "mapping": {
         "sectionTitle": "Front-end params to upstream request mapping",
@@ -3466,7 +3588,10 @@
           "inherit": "Follow system default ({{current}})",
           "url": "Always send signed URLs",
           "base64": "Always inline Base64",
-          "hint": "The system default is {{current}}; each material type can be overridden to signed URL or inline Base64. URL mode requires the upstream to reach the asset address; Base64 mode does not depend on upstream reachability but makes the request body larger."
+          "hint": "The system default is {{current}}; each material type can be overridden to signed URL or inline Base64. URL mode requires the upstream to reach the asset address; Base64 mode does not depend on upstream reachability but makes the request body larger.",
+          "inputAudioHint": "The audio upstream format is input_audio: reference audio is always read as raw bytes (wav / mp3 only, external URLs rejected), so this delivery setting is ignored. Switch Audio upstream format to audio_url to use URL / Base64 delivery.",
+          "audioDisabledHint": "Audio understanding is off, so audio delivery does not take effect; enable audio understanding to configure the audio upstream format.",
+          "inactiveSuffix": " (ignored)"
         },
         "advanced": {
           "title": "Advanced (endpoint overrides / fixed upstream fields)",
@@ -4123,11 +4248,13 @@
         "video_modes_required": "The video capability needs at least one video mode",
         "fallback": "Validation failed; check your input",
         "custom_param_key_invalid": "Field key must start with a lowercase letter, contain only letters, digits, and underscores, and be 1–40 characters long",
-        "custom_param_key_reserved": "Field key collides with a built-in field or reserved name; choose another",
+        "custom_param_key_reserved": "The key conflicts with a built-in field, reserved name, or text model reserved key; choose another",
         "custom_param_label_invalid": "Both Chinese and English names are required and at most 32 characters each",
         "custom_param_option_label_invalid": "Option {{position}} must provide both Chinese and English labels, each 1–32 characters",
         "custom_param_max_length_invalid": "Max length must be an integer from 1 to 8192",
-        "custom_param_key_conflict": "Field key conflicts with a fixed upstream field or a top-level field written by parameter mappings; choose another"
+        "custom_param_key_conflict": "The key conflicts with a top-level field written by fixed upstream fields or parameter mappings; choose another",
+        "text_capabilities_invalid": "Invalid text model capability configuration",
+        "exec_constants_reserved": "Fixed upstream fields cannot use reserved server keys: {{key}}"
       },
       "customParamTypes": {
         "select": "Select",
@@ -4457,6 +4584,25 @@
       "openNav": "Open navigation",
       "expand": "Expand sidebar",
       "collapse": "Collapse sidebar"
+    }
+  },
+  "thinking": {
+    "selectAria": "Select thinking level",
+    "auto": "Default",
+    "levels": {
+      "off": "Off",
+      "minimal": "Minimal",
+      "low": "Low",
+      "medium": "Medium",
+      "high": "High",
+      "max": "Max"
+    }
+  },
+  "model": {
+    "inputCapability": {
+      "image": "Image",
+      "video": "Video",
+      "audio": "Audio"
     }
   }
 }

@@ -10,6 +10,7 @@ import {
   channelById,
   channelModelById,
   materializeParamSchema,
+  parseStoredTextCapabilities,
   type ChannelCapability,
   type ChannelHeader,
   type ExecutionConfig,
@@ -17,6 +18,7 @@ import {
   type ModelOptionRecord,
   type ParamSchema,
   type PublicModelRecord,
+  type TextModelCapabilities,
 } from "@leosa/shared/channels";
 import { isRecord } from "@leosa/shared/object";
 import { getSetting } from "@server/core/settings";
@@ -54,6 +56,8 @@ export interface ExecutionSnapshot {
   executionConfig: ExecutionConfig;
   /** 提交时冻结的生效 schema（含内置与本地自定义字段完整定义） */
   paramSchema: ParamSchema;
+  /** 提交时冻结的所选线路文本模型能力（仅 text 非空） */
+  textCapabilities: TextModelCapabilities | null;
   route: { id: string; priority: number; weight: number };
   channelModelId: string;
   channelId: string;
@@ -112,6 +116,10 @@ export function buildExecutionSnapshot(input: BuildSnapshotInput): ExecutionSnap
     videoMode: input.capability === "video" ? input.videoMode : null,
     executionConfig,
     paramSchema: cloneData(materializeParamSchema(cm.capability, cm.paramSchema)),
+    textCapabilities:
+      input.capability === "text" && cm.capability === "text"
+        ? cloneData(parseStoredTextCapabilities(cm.textCapabilities))
+        : null,
     route: { id: input.route.id, priority: input.route.priority, weight: input.route.weight },
     channelModelId: cm.id,
     channelId: channel.id,
@@ -289,7 +297,14 @@ export function parseExecutionSnapshotResult(
       ? { ok: false, reason: "legacy_missing_param_schema" }
       : { ok: false, reason: "invalid" };
   }
-  return { ok: true, snapshot: raw as unknown as ExecutionSnapshot };
+  const textCapabilities =
+    raw.capability === "text" ? parseStoredTextCapabilities(raw.textCapabilities) : null;
+  const rest = { ...raw };
+  delete rest.inputCapabilities;
+  return {
+    ok: true,
+    snapshot: { ...rest, textCapabilities } as unknown as ExecutionSnapshot,
+  };
 }
 
 /** 解析任务行上的快照文本；结构不合法返回 null（调用方按快照缺失处置） */

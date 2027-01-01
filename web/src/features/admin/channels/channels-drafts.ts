@@ -12,6 +12,7 @@ import {
   type CustomParamField,
   defaultChannelSchema,
   defaultReferenceMappingForFormat,
+  defaultTextCapabilities,
   defaultVideoBranchKind,
   draftVideoModes,
   effectiveParamSchemaFieldOrder,
@@ -26,6 +27,7 @@ import {
   normalizeRefDelivery,
   normalizeRequestFormats,
   normalizeTags,
+  normalizeTextCapabilities,
   normalizeVideoModes,
   optionTagsOf,
   type OptionTier,
@@ -41,6 +43,7 @@ import {
   routeEffective,
   schemaCanonicalFields,
   schemaFieldSeed,
+  type TextModelCapabilities,
   videoModeByKey,
   type VideoModes,
   videoModeUsesSource,
@@ -172,6 +175,7 @@ export interface ChannelModelDraft {
   enabled: boolean;
   paramSchema: ParamSchema;
   videoModes: VideoModes | null;
+  textCapabilities: TextModelCapabilities | null;
   executionConfig: ExecutionConfig;
   constantsText: string;
 }
@@ -193,6 +197,10 @@ export function channelModelDraftOf(cm: ChannelModelRecord): ChannelModelDraft {
     enabled: cm.enabled,
     paramSchema: cloneData(rawSchema),
     videoModes: capability === "video" ? normalizeVideoModes(cm.videoModes) : null,
+    textCapabilities:
+      capability === "text"
+        ? (normalizeTextCapabilities(cm.textCapabilities, { protocol }) ?? defaultTextCapabilities())
+        : null,
     executionConfig,
     constantsText: JSON.stringify(executionConfig.constants ?? {}, null, 2),
   };
@@ -547,6 +555,10 @@ export function buildChannelModelWriteInput(
     paramSchema,
     videoModes:
       draft.capability === "video" ? normalizeVideoModes(draft.videoModes) : null,
+    textCapabilities:
+      draft.capability === "text"
+        ? cloneData(draft.textCapabilities ?? defaultTextCapabilities())
+        : null,
     // 保存时按当前前台能力裁剪像素尺寸对照，清理未开放档位 / 比例的历史残留
     executionConfig: pruneExecutionConfigForSchema(executionConfig, paramSchema),
   };

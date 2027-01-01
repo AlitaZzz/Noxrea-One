@@ -6,7 +6,9 @@ import {
   channelCapabilityOf,
   channelModelById,
   intersectCapabilitySchema,
+  intersectTextCapabilities,
   intersectVideoModes,
+  minTextInputBudget,
   userAvailableRoutesOfOption,
   type CatalogOption,
   type ChannelCapability,
@@ -15,6 +17,8 @@ import {
   type ParamSchema,
   type PublicModelCatalogEntry,
   type PublicModelRecord,
+  type PublicTextCapabilities,
+  type TextModelCapabilities,
   type VideoModes,
 } from "@leosa/shared/channels";
 
@@ -27,9 +31,12 @@ export interface OptionCapabilitySummary {
   routes: ExecutionRouteRecord[];
   schema: ParamSchema;
   videoModes: VideoModes | null;
+  textCapabilities: PublicTextCapabilities | null;
+  /** 文本任务提交预检：可用线路各自 inputBudget 的最小值 */
+  minInputBudget: number | null;
 }
 
-/** 选项当前用户可用线路与能力交集（schema / videoModes），按各模型自身 paramSchema 物化本地自定义字段 */
+/** 选项当前用户可用线路与能力交集（schema / videoModes / 文本能力），按各模型自身 paramSchema 物化本地自定义字段 */
 export function optionCapabilitySummary(
   option: ModelOptionRecord,
   capability: ChannelCapability,
@@ -37,14 +44,19 @@ export function optionCapabilitySummary(
 ): OptionCapabilitySummary {
   const routes = userAvailableRoutesOfOption(option, capability, graph);
   const sources = [];
+  const capabilitySources: Array<TextModelCapabilities | null | undefined> = [];
   for (const route of routes) {
     const cm = channelModelById(graph, route.channelModelId);
     if (!cm || cm.capability !== capability) continue;
     sources.push(channelCapabilityOf(cm));
+    if (capability === "text") capabilitySources.push(cm.textCapabilities);
   }
   const schema = intersectCapabilitySchema(sources);
   const videoModes = capability === "video" ? intersectVideoModes(sources) : null;
-  return { routes, schema, videoModes };
+  const textCapabilities =
+    capability === "text" ? intersectTextCapabilities(capabilitySources) : null;
+  const minInputBudget = capability === "text" ? minTextInputBudget(capabilitySources) : null;
+  return { routes, schema, videoModes, textCapabilities, minInputBudget };
 }
 
 function catalogOptionOf(
@@ -61,6 +73,7 @@ function catalogOptionOf(
     tags: option.tags.slice(),
     schema: summary.schema,
     videoModes: summary.videoModes,
+    textCapabilities: summary.textCapabilities,
   };
 }
 

@@ -4,10 +4,12 @@
  * 取最高优先级档，档内按 weight 权重随机；当前档全部冷却时按优先级降序进入下一档。
  */
 import {
+  textCapabilitiesSatisfyInput,
   userAvailableRoutesOfOption,
   type ChannelCapability,
   type ExecutionRouteRecord,
   type ModelOptionRecord,
+  type TextMediaCounts,
 } from "@leosa/shared/channels";
 import type { RuntimeCatalogGraph } from "@server/crud/platform-config";
 import { isRouteCooling as defaultIsRouteCooling } from "./cooldown";
@@ -47,15 +49,21 @@ export interface SelectRouteInput {
   capability: ChannelCapability;
   /** 已尝试（明确拒绝等）的线路 id，不再重试 */
   excludedRouteIds?: ReadonlySet<string>;
+  /** 本次请求所需三类素材数量；数量为 0 的模态不限制线路能力 */
+  requiredMediaCounts?: Partial<TextMediaCounts>;
   isCooling?: CoolingCheck;
   rng?: () => number;
 }
 
 export async function selectRouteForOption(input: SelectRouteInput): Promise<RouteSelectionResult> {
   const excluded = input.excludedRouteIds ?? new Set<string>();
-  const candidates = userAvailableRoutesOfOption(input.option, input.capability, input.graph).filter(
-    (route) => !excluded.has(route.id),
-  );
+  const required = input.requiredMediaCounts ?? {};
+  const candidates = userAvailableRoutesOfOption(input.option, input.capability, input.graph).filter((route) => {
+    if (excluded.has(route.id)) return false;
+    if (input.capability !== "text") return true;
+    const cm = input.graph.channelModels.find((item) => item.id === route.channelModelId);
+    return Boolean(cm && textCapabilitiesSatisfyInput(cm.textCapabilities, required));
+  });
   if (candidates.length === 0) return { route: null, hadCandidates: false };
 
   const isCooling = input.isCooling ?? defaultIsRouteCooling;

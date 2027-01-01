@@ -72,6 +72,961 @@ export interface ModelOptionRecord {
   routes: ExecutionRouteRecord[];
 }
 
+export const TEXT_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "max"] as const;
+export type TextThinkingLevel = (typeof TEXT_THINKING_LEVELS)[number];
+export type TextThinkingRequest = "auto" | "deep" | TextThinkingLevel;
+export type TextThinkingAdapter = "none" | "openai-effort" | "thinking-type" | "enable-flag" | "model-suffix";
+export type TextAudioInputKind = "input_audio" | "audio_url";
+
+export interface TextThinkingConfig {
+  preset?: string;
+  adapter: TextThinkingAdapter;
+  levels: TextThinkingLevel[];
+  default: string;
+  options?: Record<string, unknown>;
+}
+
+export interface TextModelCapabilities {
+  version: 1;
+  input: {
+    images: { maxImages: number; maxImageBytes: number };
+    videos: { maxVideos: number; maxVideoBytes: number };
+    audios: { maxAudios: number; maxAudioBytes: number };
+  };
+  limits: { contextWindowTokens: number; maxOutputTokens: number };
+  thinking: TextThinkingConfig;
+  request: { audioInput: TextAudioInputKind };
+}
+
+export interface PublicTextCapabilities {
+  input: TextModelCapabilities["input"];
+  limits: TextModelCapabilities["limits"];
+  thinking: { levels: TextThinkingLevel[]; default: string };
+}
+
+export interface TextMediaCounts {
+  images: number;
+  videos: number;
+  audios: number;
+}
+
+export const TEXT_CAPABILITIES_LIMITS = {
+  maxImages: 16,
+  maxImageBytes: 30 * 1024 * 1024,
+  maxVideos: 4,
+  maxVideoBytes: 200 * 1024 * 1024,
+  maxAudios: 4,
+  maxAudioBytes: 30 * 1024 * 1024,
+  minContextWindowTokens: 4096,
+  maxContextWindowTokens: 10_000_000,
+  defaultContextWindowTokens: 128_000,
+  minMaxOutputTokens: 256,
+  maxMaxOutputTokens: 1_000_000,
+  defaultMaxOutputTokens: 16_384,
+  minInputBudget: 1024,
+} as const;
+
+export const TEXT_MEDIA_TOKEN_RESERVES = {
+  images: 1024,
+  videos: 4096,
+  audios: 2048,
+} as const;
+
+export const TEXT_ALWAYS_RESERVED_KEYS = ["max_tokens", "max_completion_tokens"] as const;
+
+export const TEXT_THINKING_PRESETS: ReadonlyArray<{
+  id: string;
+  adapter: Exclude<TextThinkingAdapter, "none">;
+  levels: TextThinkingLevel[];
+  default: string;
+  options?: Record<string, unknown>;
+}> = [
+  {
+    id: "openai-gpt5",
+    adapter: "openai-effort",
+    levels: [...TEXT_THINKING_LEVELS],
+    default: "",
+    options: { field: "reasoning_effort", off: "none", values: { max: "xhigh" } },
+  },
+  {
+    id: "openai-o",
+    adapter: "openai-effort",
+    levels: ["low", "medium", "high"],
+    default: "medium",
+    options: { field: "reasoning_effort", off: "omit" },
+  },
+  {
+    id: "deepseek",
+    adapter: "thinking-type",
+    levels: ["off", "low", "high", "max"],
+    default: "",
+    options: { onValue: "enabled", effortField: "reasoning_effort" },
+  },
+  {
+    id: "qwen-hybrid",
+    adapter: "enable-flag",
+    levels: ["off", "medium"],
+    default: "",
+    options: {},
+  },
+  {
+    id: "qwen-budget",
+    adapter: "enable-flag",
+    levels: ["off", "low", "medium", "high"],
+    default: "",
+    options: { budgetField: "thinking_budget" },
+  },
+  {
+    id: "thinking-type-toggle",
+    adapter: "thinking-type",
+    levels: ["off", "medium"],
+    default: "",
+    options: { onValue: "enabled" },
+  },
+  {
+    id: "openrouter",
+    adapter: "openai-effort",
+    levels: [...TEXT_THINKING_LEVELS],
+    default: "",
+    options: { field: "reasoning.effort", off: "none" },
+  },
+  {
+    id: "model-suffix",
+    adapter: "model-suffix",
+    levels: ["off", "medium"],
+    default: "off",
+    options: { suffixes: { medium: "-thinking" } },
+  },
+];
+
+const TEXT_THINKING_PRESET_IDS = new Set(TEXT_THINKING_PRESETS.map((preset) => preset.id));
+
+export function isTextThinkingLevel(value: unknown): value is TextThinkingLevel {
+  return typeof value === "string" && (TEXT_THINKING_LEVELS as readonly string[]).includes(value);
+}
+
+export function isTextThinkingRequest(value: unknown): value is TextThinkingRequest {
+  return value === "auto" || value === "deep" || isTextThinkingLevel(value);
+}
+
+export function isTextAudioInputKind(value: unknown): value is TextAudioInputKind {
+  return value === "input_audio" || value === "audio_url";
+}
+
+export function textBudgetOverhead(contextWindowTokens: number): number {
+  return Math.min(
+    Math.max(4096, Math.floor(contextWindowTokens / 25)),
+    Math.floor(contextWindowTokens / 4),
+  );
+}
+
+export function textInputBudget(limits: { contextWindowTokens: number; maxOutputTokens: number }): number {
+  return limits.contextWindowTokens - limits.maxOutputTokens - textBudgetOverhead(limits.contextWindowTokens);
+}
+
+export function defaultTextCapabilities(): TextModelCapabilities {
+  return {
+    version: 1,
+    input: {
+      images: { maxImages: 0, maxImageBytes: 0 },
+      videos: { maxVideos: 0, maxVideoBytes: 0 },
+      audios: { maxAudios: 0, maxAudioBytes: 0 },
+    },
+    limits: {
+      contextWindowTokens: TEXT_CAPABILITIES_LIMITS.defaultContextWindowTokens,
+      maxOutputTokens: TEXT_CAPABILITIES_LIMITS.defaultMaxOutputTokens,
+    },
+    thinking: { adapter: "none", levels: [], default: "" },
+    request: { audioInput: "input_audio" },
+  };
+}
+
+export function defaultPublicTextCapabilities(): PublicTextCapabilities {
+  const caps = defaultTextCapabilities();
+  return {
+    input: caps.input,
+    limits: caps.limits,
+    thinking: { levels: [], default: "" },
+  };
+}
+
+type TextCapsParse<T> = { ok: true; value: T } | { ok: false; path: string };
+
+function parseTextInputPair(
+  raw: unknown,
+  countKey: string,
+  bytesKey: string,
+  maxCount: number,
+  maxBytes: number,
+  path: string,
+): TextCapsParse<{ count: number; bytes: number }> {
+  if (!isRecord(raw)) return { ok: false, path };
+  const keys = Object.keys(raw);
+  if (keys.length !== 2 || !keys.includes(countKey) || !keys.includes(bytesKey)) return { ok: false, path };
+  const count = raw[countKey];
+  const bytes = raw[bytesKey];
+  if (typeof count !== "number" || !Number.isInteger(count) || count < 0 || count > maxCount) {
+    return { ok: false, path: `${path}.${countKey}` };
+  }
+  if (typeof bytes !== "number" || !Number.isInteger(bytes) || bytes < 0 || bytes > maxBytes) {
+    return { ok: false, path: `${path}.${bytesKey}` };
+  }
+  if (count === 0 ? bytes !== 0 : bytes < 1) return { ok: false, path: `${path}.${bytesKey}` };
+  return { ok: true, value: { count, bytes } };
+}
+
+function parseTextThinking(raw: unknown, maxOutputTokens: number): TextCapsParse<TextThinkingConfig> {
+  if (!isRecord(raw)) return { ok: false, path: "thinking" };
+  const allowed = new Set(["preset", "adapter", "levels", "default", "options"]);
+  if (Object.keys(raw).some((key) => !allowed.has(key))) return { ok: false, path: "thinking" };
+  const adapter = raw.adapter;
+  if (
+    adapter !== "none" &&
+    adapter !== "openai-effort" &&
+    adapter !== "thinking-type" &&
+    adapter !== "enable-flag" &&
+    adapter !== "model-suffix"
+  ) {
+    return { ok: false, path: "thinking.adapter" };
+  }
+  if (raw.preset !== undefined) {
+    if (typeof raw.preset !== "string") return { ok: false, path: "thinking.preset" };
+    if (raw.preset === "") {
+      if (adapter !== "none") return { ok: false, path: "thinking.preset" };
+    } else if (!TEXT_THINKING_PRESET_IDS.has(raw.preset)) {
+      return { ok: false, path: "thinking.preset" };
+    }
+  }
+  if (adapter === "none") {
+    if (raw.preset !== undefined && raw.preset !== "") return { ok: false, path: "thinking.preset" };
+    if (!Array.isArray(raw.levels) || raw.levels.length !== 0) return { ok: false, path: "thinking.levels" };
+    if (raw.default !== "") return { ok: false, path: "thinking.default" };
+    if (raw.options !== undefined) return { ok: false, path: "thinking.options" };
+    return { ok: true, value: { adapter: "none", levels: [], default: "" } };
+  }
+  if (!Array.isArray(raw.levels)) return { ok: false, path: "thinking.levels" };
+  const levels: TextThinkingLevel[] = [];
+  for (const item of raw.levels) {
+    if (!isTextThinkingLevel(item)) return { ok: false, path: "thinking.levels" };
+    if (levels.includes(item)) return { ok: false, path: "thinking.levels" };
+    levels.push(item);
+  }
+  if (levels.length === 0 || !levels.some((level) => level !== "off")) {
+    return { ok: false, path: "thinking.levels" };
+  }
+  levels.sort((a, b) => TEXT_THINKING_LEVELS.indexOf(a) - TEXT_THINKING_LEVELS.indexOf(b));
+  if (typeof raw.default !== "string") return { ok: false, path: "thinking.default" };
+  if (raw.default !== "" && !levels.includes(raw.default as TextThinkingLevel)) {
+    return { ok: false, path: "thinking.default" };
+  }
+  const enabledLevels = levels.filter((level) => level !== "off");
+  const enabledSet = new Set<TextThinkingLevel>(enabledLevels);
+  const optionsRaw = raw.options;
+  let options: Record<string, unknown> | undefined;
+
+  if (adapter === "openai-effort") {
+    if (!isRecord(optionsRaw)) return { ok: false, path: "thinking.options" };
+    const keys = Object.keys(optionsRaw);
+    if (keys.some((key) => key !== "field" && key !== "off" && key !== "values")) {
+      return { ok: false, path: "thinking.options" };
+    }
+    const field = optionsRaw.field;
+    if (field !== "reasoning_effort" && field !== "reasoning.effort") {
+      return { ok: false, path: "thinking.options.field" };
+    }
+    const off = optionsRaw.off;
+    if (off !== "omit" && off !== "none") return { ok: false, path: "thinking.options.off" };
+    const values: Record<string, string> = {};
+    if (optionsRaw.values !== undefined) {
+      if (!isRecord(optionsRaw.values)) return { ok: false, path: "thinking.options.values" };
+      for (const [key, value] of Object.entries(optionsRaw.values)) {
+        if (!enabledSet.has(key as TextThinkingLevel)) return { ok: false, path: "thinking.options.values" };
+        if (typeof value !== "string" || value.length === 0) return { ok: false, path: "thinking.options.values" };
+        values[key] = value;
+      }
+    }
+    options = {
+      field,
+      off,
+      ...(Object.keys(values).length > 0 ? { values } : {}),
+    };
+  } else if (adapter === "thinking-type") {
+    if (optionsRaw !== undefined && !isRecord(optionsRaw)) return { ok: false, path: "thinking.options" };
+    const obj = isRecord(optionsRaw) ? optionsRaw : {};
+    if (Object.keys(obj).some((key) => key !== "onValue" && key !== "effortField" && key !== "effortValues")) {
+      return { ok: false, path: "thinking.options" };
+    }
+    if (obj.onValue !== undefined && obj.onValue !== "enabled" && obj.onValue !== "auto" && obj.onValue !== "adaptive") {
+      return { ok: false, path: "thinking.options.onValue" };
+    }
+    if (obj.effortField !== undefined && obj.effortField !== "" && obj.effortField !== "reasoning_effort" && obj.effortField !== "reasoning.effort") {
+      return { ok: false, path: "thinking.options.effortField" };
+    }
+    const effortField = typeof obj.effortField === "string" ? obj.effortField : "";
+    const effortValues: Record<string, string> = {};
+    if (obj.effortValues !== undefined) {
+      if (!isRecord(obj.effortValues)) return { ok: false, path: "thinking.options.effortValues" };
+      for (const [key, value] of Object.entries(obj.effortValues)) {
+        if (!enabledSet.has(key as TextThinkingLevel)) return { ok: false, path: "thinking.options.effortValues" };
+        if (typeof value !== "string" || value.length === 0) return { ok: false, path: "thinking.options.effortValues" };
+        effortValues[key] = value;
+      }
+      if (!effortField && Object.keys(effortValues).length > 0) {
+        return { ok: false, path: "thinking.options.effortValues" };
+      }
+    }
+    const built: Record<string, unknown> = {};
+    if (obj.onValue !== undefined) built.onValue = obj.onValue;
+    if (effortField) built.effortField = effortField;
+    if (Object.keys(effortValues).length > 0) built.effortValues = effortValues;
+    options = Object.keys(built).length > 0 ? built : undefined;
+  } else if (adapter === "enable-flag") {
+    if (optionsRaw !== undefined && !isRecord(optionsRaw)) return { ok: false, path: "thinking.options" };
+    const obj = isRecord(optionsRaw) ? optionsRaw : {};
+    if (Object.keys(obj).some((key) => key !== "budgetField" && key !== "budgets")) {
+      return { ok: false, path: "thinking.options" };
+    }
+    if (obj.budgetField !== undefined && obj.budgetField !== "" && obj.budgetField !== "thinking_budget" && obj.budgetField !== "reasoning.max_tokens") {
+      return { ok: false, path: "thinking.options.budgetField" };
+    }
+    const budgetField = typeof obj.budgetField === "string" ? obj.budgetField : "";
+    const budgets: Record<string, number> = {};
+    if (obj.budgets !== undefined) {
+      if (!isRecord(obj.budgets)) return { ok: false, path: "thinking.options.budgets" };
+      for (const [key, value] of Object.entries(obj.budgets)) {
+        if (!enabledSet.has(key as TextThinkingLevel)) return { ok: false, path: "thinking.options.budgets" };
+        if (typeof value !== "number" || !Number.isInteger(value) || value < 1024 || value > maxOutputTokens - 1) {
+          return { ok: false, path: "thinking.options.budgets" };
+        }
+        budgets[key] = value;
+      }
+      if (!budgetField && Object.keys(budgets).length > 0) return { ok: false, path: "thinking.options.budgets" };
+    }
+    if (budgetField && maxOutputTokens < 1025) return { ok: false, path: "thinking.options.budgetField" };
+    const built: Record<string, unknown> = {};
+    if (budgetField) built.budgetField = budgetField;
+    if (Object.keys(budgets).length > 0) built.budgets = budgets;
+    options = Object.keys(built).length > 0 ? built : undefined;
+  } else {
+    if (!isRecord(optionsRaw)) return { ok: false, path: "thinking.options" };
+    if (Object.keys(optionsRaw).some((key) => key !== "suffixes")) {
+      return { ok: false, path: "thinking.options" };
+    }
+    if (!isRecord(optionsRaw.suffixes)) return { ok: false, path: "thinking.options.suffixes" };
+    const suffixes: Record<string, string> = {};
+    for (const [key, value] of Object.entries(optionsRaw.suffixes)) {
+      if (!enabledSet.has(key as TextThinkingLevel)) return { ok: false, path: "thinking.options.suffixes" };
+      if (typeof value !== "string" || value.length === 0 || /[\s/?#]/.test(value)) {
+        return { ok: false, path: "thinking.options.suffixes" };
+      }
+      suffixes[key] = value;
+    }
+    if (Object.keys(suffixes).length !== enabledLevels.length) {
+      return { ok: false, path: "thinking.options.suffixes" };
+    }
+    options = { suffixes };
+  }
+
+  return {
+    ok: true,
+    value: {
+      ...(typeof raw.preset === "string" && raw.preset ? { preset: raw.preset } : {}),
+      adapter,
+      levels,
+      default: raw.default,
+      ...(options ? { options } : {}),
+    },
+  };
+}
+
+/** 严格解析文本模型能力；失败返回出错路径（供后台定位）。 */
+export function parseTextCapabilities(
+  raw: unknown,
+  opts?: { protocol?: string },
+): TextCapsParse<TextModelCapabilities> {
+  if (!isRecord(raw)) return { ok: false, path: "textCapabilities" };
+  const allowed = new Set(["version", "input", "limits", "thinking", "request"]);
+  if (Object.keys(raw).some((key) => !allowed.has(key))) return { ok: false, path: "textCapabilities" };
+  if (raw.version !== 1) return { ok: false, path: "version" };
+  if (!isRecord(raw.input)) return { ok: false, path: "input" };
+  if (Object.keys(raw.input).some((key) => key !== "images" && key !== "videos" && key !== "audios")) {
+    return { ok: false, path: "input" };
+  }
+  const images = parseTextInputPair(
+    raw.input.images,
+    "maxImages",
+    "maxImageBytes",
+    TEXT_CAPABILITIES_LIMITS.maxImages,
+    TEXT_CAPABILITIES_LIMITS.maxImageBytes,
+    "input.images",
+  );
+  if (!images.ok) return images;
+  const videos = parseTextInputPair(
+    raw.input.videos,
+    "maxVideos",
+    "maxVideoBytes",
+    TEXT_CAPABILITIES_LIMITS.maxVideos,
+    TEXT_CAPABILITIES_LIMITS.maxVideoBytes,
+    "input.videos",
+  );
+  if (!videos.ok) return videos;
+  const audios = parseTextInputPair(
+    raw.input.audios,
+    "maxAudios",
+    "maxAudioBytes",
+    TEXT_CAPABILITIES_LIMITS.maxAudios,
+    TEXT_CAPABILITIES_LIMITS.maxAudioBytes,
+    "input.audios",
+  );
+  if (!audios.ok) return audios;
+
+  if (!isRecord(raw.limits)) return { ok: false, path: "limits" };
+  if (Object.keys(raw.limits).some((key) => key !== "contextWindowTokens" && key !== "maxOutputTokens")) {
+    return { ok: false, path: "limits" };
+  }
+  const contextWindowTokens = raw.limits.contextWindowTokens;
+  const maxOutputTokens = raw.limits.maxOutputTokens;
+  if (
+    typeof contextWindowTokens !== "number" ||
+    !Number.isInteger(contextWindowTokens) ||
+    contextWindowTokens < TEXT_CAPABILITIES_LIMITS.minContextWindowTokens ||
+    contextWindowTokens > TEXT_CAPABILITIES_LIMITS.maxContextWindowTokens
+  ) {
+    return { ok: false, path: "limits.contextWindowTokens" };
+  }
+  if (
+    typeof maxOutputTokens !== "number" ||
+    !Number.isInteger(maxOutputTokens) ||
+    maxOutputTokens < TEXT_CAPABILITIES_LIMITS.minMaxOutputTokens ||
+    maxOutputTokens > TEXT_CAPABILITIES_LIMITS.maxMaxOutputTokens ||
+    maxOutputTokens >= contextWindowTokens
+  ) {
+    return { ok: false, path: "limits.maxOutputTokens" };
+  }
+  if (textInputBudget({ contextWindowTokens, maxOutputTokens }) < TEXT_CAPABILITIES_LIMITS.minInputBudget) {
+    return { ok: false, path: "limits.maxOutputTokens" };
+  }
+
+  const thinking = parseTextThinking(raw.thinking, maxOutputTokens);
+  if (!thinking.ok) return thinking;
+  if (opts?.protocol && opts.protocol !== "openai-chat" && thinking.value.adapter !== "none") {
+    return { ok: false, path: "thinking.adapter" };
+  }
+
+  let audioInput: TextAudioInputKind = "input_audio";
+  if (raw.request !== undefined) {
+    if (!isRecord(raw.request)) return { ok: false, path: "request" };
+    if (Object.keys(raw.request).some((key) => key !== "audioInput")) return { ok: false, path: "request" };
+    if (!isTextAudioInputKind(raw.request.audioInput)) return { ok: false, path: "request.audioInput" };
+    audioInput = raw.request.audioInput;
+  }
+
+  return {
+    ok: true,
+    value: {
+      version: 1,
+      input: {
+        images: { maxImages: images.value.count, maxImageBytes: images.value.bytes },
+        videos: { maxVideos: videos.value.count, maxVideoBytes: videos.value.bytes },
+        audios: { maxAudios: audios.value.count, maxAudioBytes: audios.value.bytes },
+      },
+      limits: { contextWindowTokens, maxOutputTokens },
+      thinking: thinking.value,
+      request: { audioInput },
+    },
+  };
+}
+
+export function normalizeTextCapabilities(
+  raw: unknown,
+  opts?: { protocol?: string },
+): TextModelCapabilities | null {
+  const parsed = parseTextCapabilities(raw, opts);
+  return parsed.ok ? parsed.value : null;
+}
+
+/** 存储读取兜底：缺失或损坏按保守默认值处理（fail-closed）。 */
+export function parseStoredTextCapabilities(raw: unknown): TextModelCapabilities {
+  return normalizeTextCapabilities(raw) ?? defaultTextCapabilities();
+}
+
+/** 选项级公开投影：逐模态取最小，limits 取最小，thinking 取档位交集。 */
+export function intersectTextCapabilities(
+  sources: readonly (TextModelCapabilities | null | undefined)[],
+): PublicTextCapabilities {
+  if (sources.length === 0) return defaultPublicTextCapabilities();
+  const normalized = sources.map((source) => normalizeTextCapabilities(source) ?? defaultTextCapabilities());
+  const minPair = (pickCount: (caps: TextModelCapabilities) => number, pickBytes: (caps: TextModelCapabilities) => number) => {
+    const count = Math.min(...normalized.map(pickCount));
+    if (count <= 0) return { count: 0, bytes: 0 };
+    return { count, bytes: Math.min(...normalized.map(pickBytes)) };
+  };
+  const images = minPair((caps) => caps.input.images.maxImages, (caps) => caps.input.images.maxImageBytes);
+  const videos = minPair((caps) => caps.input.videos.maxVideos, (caps) => caps.input.videos.maxVideoBytes);
+  const audios = minPair((caps) => caps.input.audios.maxAudios, (caps) => caps.input.audios.maxAudioBytes);
+  const contextWindowTokens = Math.min(...normalized.map((caps) => caps.limits.contextWindowTokens));
+  const maxOutputTokens = Math.min(...normalized.map((caps) => caps.limits.maxOutputTokens));
+
+  let levels: TextThinkingLevel[] = [...TEXT_THINKING_LEVELS];
+  for (const caps of normalized) {
+    const sourceLevels = caps.thinking.adapter === "none" ? [] : caps.thinking.levels;
+    levels = levels.filter((level) => sourceLevels.includes(level));
+  }
+  levels.sort((a, b) => TEXT_THINKING_LEVELS.indexOf(a) - TEXT_THINKING_LEVELS.indexOf(b));
+  if (!levels.some((level) => level !== "off")) {
+    levels = [];
+  }
+  let defaultLevel = "";
+  if (levels.length > 0) {
+    const first = normalized[0]!.thinking.default;
+    const allSame = normalized.every((caps) => caps.thinking.default === first);
+    if (allSame && (first === "" || levels.includes(first as TextThinkingLevel))) defaultLevel = first;
+  }
+  return {
+    input: {
+      images: { maxImages: images.count, maxImageBytes: images.bytes },
+      videos: { maxVideos: videos.count, maxVideoBytes: videos.bytes },
+      audios: { maxAudios: audios.count, maxAudioBytes: audios.bytes },
+    },
+    limits: { contextWindowTokens, maxOutputTokens },
+    thinking: { levels, default: defaultLevel },
+  };
+}
+
+/** 多线路提交预检使用：各线路 inputBudget 的最小值（不能用交集 limits 直接套公式）。 */
+export function minTextInputBudget(sources: readonly (TextModelCapabilities | null | undefined)[]): number {
+  if (sources.length === 0) return textInputBudget(defaultTextCapabilities().limits);
+  const budgets = sources.map((source) => {
+    const caps = normalizeTextCapabilities(source) ?? defaultTextCapabilities();
+    return textInputBudget(caps.limits);
+  });
+  return Math.min(...budgets);
+}
+
+export function publicTextCapabilitiesOf(caps: TextModelCapabilities): PublicTextCapabilities {
+  return {
+    input: cloneData(caps.input),
+    limits: cloneData(caps.limits),
+    thinking: {
+      levels: caps.thinking.adapter === "none" ? [] : [...caps.thinking.levels],
+      default: caps.thinking.adapter === "none" ? "" : caps.thinking.default,
+    },
+  };
+}
+
+/** 线路 / 选项是否满足所需三类素材数量：数量为 0 的模态不限制。 */
+export function textCapabilitiesSatisfyInput(
+  caps: PublicTextCapabilities | TextModelCapabilities | null | undefined,
+  counts: Partial<TextMediaCounts>,
+): boolean {
+  const images = counts.images ?? 0;
+  const videos = counts.videos ?? 0;
+  const audios = counts.audios ?? 0;
+  if (images <= 0 && videos <= 0 && audios <= 0) return true;
+  if (!isRecord(caps) || !isRecord(caps.input)) return false;
+  const input = caps.input;
+  if (images > 0) {
+    const max = isRecord(input.images) ? input.images.maxImages : 0;
+    if (typeof max !== "number" || !Number.isFinite(max) || max < images) return false;
+  }
+  if (videos > 0) {
+    const max = isRecord(input.videos) ? input.videos.maxVideos : 0;
+    if (typeof max !== "number" || !Number.isFinite(max) || max < videos) return false;
+  }
+  if (audios > 0) {
+    const max = isRecord(input.audios) ? input.audios.maxAudios : 0;
+    if (typeof max !== "number" || !Number.isFinite(max) || max < audios) return false;
+  }
+  return true;
+}
+
+function fieldRoot(path: string): string {
+  return path.split(".")[0] ?? path;
+}
+
+/** 当前思考适配器实际会写入的顶层字段根（用于保留键冲突与构建器跳过）。 */
+export function textThinkingReservedRoots(thinking: TextThinkingConfig): string[] {
+  if (thinking.adapter === "none") return [];
+  const options = thinking.options ?? {};
+  if (thinking.adapter === "openai-effort") {
+    return [fieldRoot(String(options.field ?? "reasoning_effort"))];
+  }
+  if (thinking.adapter === "thinking-type") {
+    const roots = ["thinking"];
+    const effortField = typeof options.effortField === "string" ? options.effortField : "";
+    if (effortField) roots.push(fieldRoot(effortField));
+    return roots;
+  }
+  if (thinking.adapter === "enable-flag") {
+    const roots = ["enable_thinking"];
+    const budgetField = typeof options.budgetField === "string" ? options.budgetField : "";
+    if (budgetField) roots.push(fieldRoot(budgetField));
+    return roots;
+  }
+  return ["model"];
+}
+
+export function textReservedKeys(thinking: TextThinkingConfig): string[] {
+  return [...TEXT_ALWAYS_RESERVED_KEYS, ...textThinkingReservedRoots(thinking)];
+}
+
+export function resolveTextThinkingLevel(
+  thinking: TextThinkingConfig,
+  request: unknown,
+): TextThinkingLevel | "" {
+  if (thinking.adapter === "none") return "";
+  const levels = thinking.levels;
+  const requested: TextThinkingRequest = isTextThinkingRequest(request) ? request : "auto";
+  if (requested === "auto") return (thinking.default as TextThinkingLevel) || "";
+  if (requested === "deep") {
+    const nonMax = levels.filter((level) => level !== "off" && level !== "max");
+    return nonMax[nonMax.length - 1] ?? levels.filter((level) => level !== "off").pop() ?? "";
+  }
+  if (levels.includes(requested)) return requested;
+  if (requested === "off") {
+    if (levels.includes("off")) return "off";
+    return levels.find((level) => level !== "off") ?? "";
+  }
+  const targetRank = TEXT_THINKING_LEVELS.indexOf(requested);
+  let best: TextThinkingLevel | "" = "";
+  let bestDistance = Infinity;
+  for (const level of levels) {
+    if (level === "off") continue;
+    const distance = Math.abs(TEXT_THINKING_LEVELS.indexOf(level) - targetRank);
+    if (distance < bestDistance) {
+      best = level;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
+
+const TEXT_THINKING_BUDGET_RATIOS: Record<Exclude<TextThinkingLevel, "off">, number> = {
+  minimal: 0.1,
+  low: 0.2,
+  medium: 0.4,
+  high: 0.6,
+  max: 0.8,
+};
+
+function applyTextThinking(
+  body: Record<string, unknown>,
+  thinking: TextThinkingConfig,
+  request: unknown,
+  outputLimit: number,
+): void {
+  if (thinking.adapter === "none") return;
+  const level = resolveTextThinkingLevel(thinking, request);
+  if (level === "") return;
+  const options = thinking.options ?? {};
+  if (level === "off") {
+    if (thinking.adapter === "openai-effort") {
+      if (options.off === "none") {
+        setNestedValue(body, String(options.field ?? "reasoning_effort"), "none");
+      }
+    } else if (thinking.adapter === "thinking-type") {
+      setNestedValue(body, "thinking.type", "disabled");
+    } else if (thinking.adapter === "enable-flag") {
+      Object.defineProperty(body, "enable_thinking", {
+        value: false,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
+    }
+    return;
+  }
+  if (thinking.adapter === "openai-effort") {
+    const values = isRecord(options.values) ? options.values : {};
+    const mapped = values[level];
+    const value = typeof mapped === "string" && mapped.length > 0 ? mapped : level;
+    setNestedValue(body, String(options.field ?? "reasoning_effort"), value);
+    return;
+  }
+  if (thinking.adapter === "thinking-type") {
+    const onValue = typeof options.onValue === "string" && options.onValue ? options.onValue : "enabled";
+    setNestedValue(body, "thinking.type", onValue);
+    const effortField = typeof options.effortField === "string" ? options.effortField : "";
+    if (effortField) {
+      const effortValues = isRecord(options.effortValues) ? options.effortValues : {};
+      const mapped = effortValues[level];
+      const value = typeof mapped === "string" && mapped.length > 0 ? mapped : level;
+      setNestedValue(body, effortField, value);
+    }
+    return;
+  }
+  if (thinking.adapter === "enable-flag") {
+    Object.defineProperty(body, "enable_thinking", {
+      value: true,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+    const budgetField = typeof options.budgetField === "string" ? options.budgetField : "";
+    if (budgetField) {
+      const budgets = isRecord(options.budgets) ? options.budgets : {};
+      const explicit = budgets[level];
+      const rawBudget = typeof explicit === "number" && Number.isFinite(explicit)
+        ? explicit
+        : Math.floor(outputLimit * TEXT_THINKING_BUDGET_RATIOS[level]);
+      const budget = Math.min(Math.max(rawBudget, 1024), outputLimit - 1);
+      setNestedValue(body, budgetField, budget);
+    }
+    return;
+  }
+  // model-suffix
+  const suffixes = isRecord(options.suffixes) ? options.suffixes : {};
+  const suffix = suffixes[level];
+  const model = typeof body.model === "string" ? body.model : "";
+  if (typeof suffix === "string" && suffix && !model.endsWith(suffix)) {
+    body.model = `${model}${suffix}`;
+  }
+}
+
+export function estimateTextTokens(text: string): number {
+  if (!text) return 0;
+  let ascii = 0;
+  let nonAscii = 0;
+  for (const char of text) {
+    if (char.codePointAt(0)! < 0x80) ascii += 1;
+    else nonAscii += 1;
+  }
+  return Math.ceil(ascii / 4 + nonAscii * 1.5);
+}
+
+export interface ResolvedTextAudio {
+  data: string;
+  format: "wav" | "mp3";
+}
+
+export type ResolvedTextAudioRef = string | ResolvedTextAudio;
+
+export interface ResolvedTextMedia {
+  images?: string[];
+  videos?: string[];
+  audios?: ResolvedTextAudioRef[];
+}
+
+export interface TextAgentMessageInput {
+  role: string;
+  content: string;
+  toolCalls?: Array<{ id: string; name: string; args?: Record<string, unknown> }>;
+  toolCallId?: string;
+  media?: ResolvedTextMedia;
+}
+
+export interface TextRequestBodyInput {
+  textCapabilities?: TextModelCapabilities | null;
+  executionConfig: ExecutionConfig;
+  protocol: string;
+  upstreamModelKey: string;
+  paramSchema?: ParamSchema | null;
+  values?: Record<string, unknown>;
+  constants?: Record<string, unknown>;
+  prompt?: string;
+  refs?: ResolvedTextMedia;
+  messages?: TextAgentMessageInput[];
+  thinkingLevel?: string;
+  outputLimit?: number;
+  stream?: boolean;
+  tools?: unknown;
+  toolChoice?: unknown;
+  parallelToolCalls?: boolean;
+}
+
+function textAudioSegment(audio: ResolvedTextAudioRef, kind: TextAudioInputKind): Record<string, unknown> {
+  if (kind === "input_audio") {
+    if (typeof audio === "object" && audio) {
+      return { type: "input_audio", input_audio: { data: audio.data, format: audio.format } };
+    }
+    throw new Error("input_audio 需要已解析的 base64 数据与 wav/mp3 格式");
+  }
+  if (typeof audio === "string") {
+    return { type: "audio_url", audio_url: { url: audio } };
+  }
+  return { type: "audio_url", audio_url: { url: `data:audio/${audio.format};base64,${audio.data}` } };
+}
+
+function buildTextContentParts(
+  text: string,
+  media: ResolvedTextMedia | undefined,
+  caps: TextModelCapabilities,
+): Array<Record<string, unknown>> {
+  const parts: Array<Record<string, unknown>> = [{ type: "text", text }];
+  for (const image of media?.images ?? []) {
+    if (typeof image === "string" && image) parts.push({ type: "image_url", image_url: { url: image } });
+  }
+  for (const video of media?.videos ?? []) {
+    if (typeof video === "string" && video) parts.push({ type: "video_url", video_url: { url: video } });
+  }
+  for (const audio of media?.audios ?? []) {
+    parts.push(textAudioSegment(audio, caps.request.audioInput));
+  }
+  return parts;
+}
+
+function hasTextMedia(media: ResolvedTextMedia | undefined): boolean {
+  return Boolean(
+    (media?.images && media.images.length > 0) ||
+    (media?.videos && media.videos.length > 0) ||
+    (media?.audios && media.audios.length > 0),
+  );
+}
+
+function buildOpenAiTextMessage(message: TextAgentMessageInput, caps: TextModelCapabilities): Record<string, unknown> {
+  if (message.role === "tool") {
+    return {
+      role: "tool",
+      tool_call_id: message.toolCallId ?? "",
+      content: message.content,
+    };
+  }
+  if (message.role === "assistant" && message.toolCalls && message.toolCalls.length > 0) {
+    return {
+      role: "assistant",
+      content: message.content || null,
+      tool_calls: message.toolCalls.map((call) => ({
+        id: call.id,
+        type: "function",
+        function: { name: call.name, arguments: JSON.stringify(call.args ?? {}) },
+      })),
+    };
+  }
+  if (hasTextMedia(message.media)) {
+    return {
+      role: message.role,
+      content: buildTextContentParts(message.content, message.media, caps),
+    };
+  }
+  return { role: message.role, content: message.content };
+}
+
+/** 统一文本请求构建器（文本任务 / Agent / 管理端预览共用）。 */
+export function buildTextRequestBody(input: TextRequestBodyInput): Record<string, unknown> {
+  const caps = normalizeTextCapabilities(input.textCapabilities, { protocol: input.protocol }) ?? defaultTextCapabilities();
+  const reserved = new Set(textReservedKeys(caps.thinking));
+  const body: Record<string, unknown> = {};
+  const schema = materializeParamSchema("text", input.paramSchema ?? defaultChannelSchema("text", input.upstreamModelKey));
+  const fields = schema.fields ?? [];
+  const values = input.values ?? {};
+  for (const field of fields) {
+    if (!field.labels) continue;
+    const value = values[field.key];
+    if (value === undefined) continue;
+    if (UNSAFE_PATH_SEGMENTS.has(field.key) || reserved.has(field.key)) continue;
+    Object.defineProperty(body, field.key, {
+      value,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  }
+  const constants = input.constants ?? input.executionConfig.constants ?? {};
+  if (isRecord(constants)) {
+    for (const [key, value] of Object.entries(cloneData(constants) as Record<string, unknown>)) {
+      if (UNSAFE_PATH_SEGMENTS.has(key) || reserved.has(key)) continue;
+      Object.defineProperty(body, key, {
+        value,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
+    }
+  }
+  body.model = input.upstreamModelKey || "upstream-model";
+  body.messages = input.messages
+    ? input.messages.map((message) => buildOpenAiTextMessage(message, caps))
+    : [
+        hasTextMedia(input.refs)
+          ? {
+              role: "user",
+              content: buildTextContentParts(input.prompt ?? "", input.refs, caps),
+            }
+          : { role: "user", content: input.prompt ?? "" },
+      ];
+  if (input.stream !== undefined) body.stream = input.stream;
+  if (input.tools !== undefined) body.tools = input.tools;
+  if (input.toolChoice !== undefined) body.tool_choice = input.toolChoice;
+  if (input.parallelToolCalls !== undefined) body.parallel_tool_calls = input.parallelToolCalls;
+  const outputLimit = Math.max(
+    1,
+    Math.min(input.outputLimit ?? caps.limits.maxOutputTokens, caps.limits.maxOutputTokens),
+  );
+  body.max_tokens = outputLimit;
+  applyTextThinking(body, caps.thinking, input.thinkingLevel, outputLimit);
+  return body;
+}
+
+function estimateTextContentTokens(content: unknown): number {
+  if (typeof content === "string") return estimateTextTokens(content);
+  if (!Array.isArray(content)) return content === undefined || content === null ? 0 : estimateTextTokens(JSON.stringify(content));
+  let total = 0;
+  for (const part of content) {
+    if (!isRecord(part)) continue;
+    if (part.type === "text" && typeof part.text === "string") total += estimateTextTokens(part.text);
+    else if (part.type === "image_url") total += TEXT_MEDIA_TOKEN_RESERVES.images;
+    else if (part.type === "video_url") total += TEXT_MEDIA_TOKEN_RESERVES.videos;
+    else if (part.type === "audio_url" || part.type === "input_audio") total += TEXT_MEDIA_TOKEN_RESERVES.audios;
+    else total += estimateTextTokens(JSON.stringify(part));
+  }
+  return total;
+}
+
+function estimateTextOpenAiMessageTokens(message: unknown): number {
+  if (!isRecord(message)) return 0;
+  let total = 16;
+  const structured: Record<string, unknown> = {};
+  for (const key of ["role", "name", "tool_call_id", "tool_calls"] as const) {
+    if (message[key] !== undefined) structured[key] = message[key];
+  }
+  if (Object.keys(structured).length > 0) total += estimateTextTokens(JSON.stringify(structured));
+  total += estimateTextContentTokens(message.content);
+  return total;
+}
+
+export function estimateTextRequestBodyTokens(
+  body: Record<string, unknown>,
+  caps: TextModelCapabilities,
+): number {
+  let total = 0;
+  if (Array.isArray(body.messages)) {
+    for (const message of body.messages) total += estimateTextOpenAiMessageTokens(message);
+  }
+  if (body.tools !== undefined) total += estimateTextTokens(JSON.stringify(body.tools));
+  const skip = new Set<string>([
+    "model",
+    "messages",
+    "stream",
+    "tools",
+    "tool_choice",
+    "parallel_tool_calls",
+    ...textReservedKeys(caps.thinking),
+  ]);
+  const extra: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(body)) {
+    if (skip.has(key)) continue;
+    extra[key] = value;
+  }
+  if (Object.keys(extra).length > 0) total += estimateTextTokens(JSON.stringify(extra));
+  return total;
+}
+
+export function estimateTextInputTokens(input: {
+  prompt: string;
+  mediaCounts?: Partial<TextMediaCounts>;
+  extra?: Record<string, unknown>;
+}): number {
+  // 与运行时单条 user 消息的估算口径一致：16 固定开销 + role 结构化字段 + 文本内容
+  let total = estimateTextOpenAiMessageTokens({ role: "user", content: input.prompt });
+  total += (input.mediaCounts?.images ?? 0) * TEXT_MEDIA_TOKEN_RESERVES.images;
+  total += (input.mediaCounts?.videos ?? 0) * TEXT_MEDIA_TOKEN_RESERVES.videos;
+  total += (input.mediaCounts?.audios ?? 0) * TEXT_MEDIA_TOKEN_RESERVES.audios;
+  if (input.extra && Object.keys(input.extra).length > 0) {
+    total += estimateTextTokens(JSON.stringify(input.extra));
+  }
+  return total;
+}
+
 export interface ChannelModelRecord {
   id: string;
   channelId: string;
@@ -81,6 +1036,7 @@ export interface ChannelModelRecord {
   enabled: boolean;
   paramSchema: ParamSchema;
   videoModes: VideoModes | null;
+  textCapabilities: TextModelCapabilities | null;
   executionConfig: ExecutionConfig;
   createdAt: string;
   updatedAt: string;
@@ -383,11 +1339,7 @@ export const CANONICAL_FIELDS: Record<ChannelCapability, readonly ParamField[]> 
     { key: "refVideos", label: "参考视频", type: "refVideos", managedByModes: true },
     { key: "refAudios", label: "参考音频", type: "refAudios", managedByModes: true },
   ],
-  text: [
-    { key: "temperature", label: "温度", type: "slider", min: 0, max: 2, step: 0.1, default: 0.7 },
-    { key: "maxTokens", label: "最大输出", type: "number", min: 1, max: 32768, step: 1, default: 4096, unit: "tokens" },
-    { key: "stream", label: "流式输出", type: "switch", default: true },
-  ],
+  text: [],
 };
 
 /** 可供前台参数 schema 勾选的规范字段（不含由视频模式管理的字段） */
@@ -409,7 +1361,6 @@ export const SCHEMA_PRESETS: Record<string, SchemaPresetDefinition> = {
   image_standard: { label: "图片 · 标准", capability: "image", keys: ["resolution", "ratio", "n", "refImages"] },
   image_gpt: { label: "图片 · GPT Image", capability: "image", keys: ["quality", "resolution", "ratio", "n", "refImages"] },
   video_standard: { label: "视频 · 标准", capability: "video", keys: ["ratio", "resolution", "seconds", "generateAudio"] },
-  text_chat: { label: "文本 · 对话", capability: "text", keys: ["temperature", "maxTokens", "stream"] },
 };
 
 const PIXEL_SIZE_TABLE: Record<string, string> = {
@@ -601,7 +1552,7 @@ function defaultImageSchemaOverrides(): Record<string, Partial<ParamField>> {
 
 /** 新加入渠道模型的默认前台能力（之后可在渠道模型抽屉「前台能力 → 编辑参数」调整） */
 export function defaultChannelSchema(capability: ChannelCapability, upstreamModelKey = ""): ParamSchema {
-  if (capability === "text") return schemaFromPreset("text_chat");
+  if (capability === "text") return { version: 1, fields: [] };
   if (capability === "video") {
     return schemaFromPreset("video_standard", {
       ratio: { options: [...DEFAULT_VIDEO_SCHEMA_OPTIONS.ratios], default: "16:9" },
@@ -1028,9 +1979,7 @@ function refDeliveryKind(
 }
 
 export function refDeliveryKindsFor(capability: ChannelCapability): RefKind[] {
-  if (capability === "image") return ["image"];
-  if (capability === "video") return ["image", "video", "audio"];
-  return [];
+  return capability === "image" ? ["image"] : ["image", "video", "audio"];
 }
 
 // ── 内置协议目录（只读） ──
@@ -1548,11 +2497,7 @@ export function buildExecutionTemplate(protocol: string | null | undefined, capa
   }
   return {
     ...base,
-    mappings: [
-      baseMapping("temperature", "temperature"),
-      baseMapping("maxTokens", "max_tokens"),
-      baseMapping("stream", "stream"),
-    ],
+    mappings: [],
   };
 }
 
@@ -2508,6 +3453,7 @@ export interface ChannelModelPreviewInput {
   protocol: string;
   paramSchema: ParamSchema;
   videoModes?: VideoModes | null;
+  textCapabilities?: TextModelCapabilities | null;
   executionConfig: ExecutionConfig;
   /** 固定上游字段 JSON 文本框的当前内容；缺省时用 executionConfig.constants */
   constantsText?: string;
@@ -2541,6 +3487,7 @@ export interface ChannelModelRequestBodyInput {
   upstreamModelKey: string;
   paramSchema?: ParamSchema | null;
   videoModes?: VideoModes | null;
+  textCapabilities?: TextModelCapabilities | null;
   executionConfig: ExecutionConfig;
   /** 视频模式（仅 video；调用方传入已选定的有效模式） */
   videoMode?: string | null;
@@ -2550,6 +3497,18 @@ export interface ChannelModelRequestBodyInput {
   values: Record<string, unknown>;
   /** 固定字段对象；缺省取 executionConfig.constants */
   constants?: Record<string, unknown>;
+  /** 文本任务 / 预览已解析参考素材 */
+  refs?: ResolvedTextMedia;
+  /** 文本任务 / Agent 思考档位意图 */
+  thinkingLevel?: string;
+  /** 文本请求输出上限（缺省取模型 maxOutputTokens） */
+  outputLimit?: number;
+  /** Agent 中性消息列表 */
+  messages?: TextAgentMessageInput[];
+  stream?: boolean;
+  tools?: unknown;
+  toolChoice?: unknown;
+  parallelToolCalls?: boolean;
   /** 显式指定本次请求使用的端点键（缺省按能力与 hasRefImages 选择） */
   endpointKey?: string;
   /** 本次是否带参考图（image 且有参考图时优先选择 image.edits） */
@@ -2641,6 +3600,33 @@ export function multipartFileSources(
 
 /** 按执行配置把参数与素材源值编译为上游请求体（管理端预览与平台运行时共用） */
 export function buildChannelModelRequestBody(input: ChannelModelRequestBodyInput): ChannelModelRequestBody {
+  if (input.capability === "text") {
+    const values = input.values ?? {};
+    const refs: ResolvedTextMedia | undefined = input.refs ?? {
+      images: Array.isArray(values.refImages) ? (values.refImages as unknown[]).filter((v): v is string => typeof v === "string") : undefined,
+      videos: Array.isArray(values.refVideos) ? (values.refVideos as unknown[]).filter((v): v is string => typeof v === "string") : undefined,
+      audios: Array.isArray(values.refAudios) ? (values.refAudios as ResolvedTextAudioRef[]) : undefined,
+    };
+    const body = buildTextRequestBody({
+      textCapabilities: input.textCapabilities,
+      executionConfig: input.executionConfig,
+      protocol: input.protocol,
+      upstreamModelKey: input.upstreamModelKey,
+      paramSchema: input.paramSchema,
+      values,
+      constants: input.constants,
+      prompt: input.prompt,
+      refs,
+      messages: input.messages,
+      thinkingLevel: input.thinkingLevel,
+      outputLimit: input.outputLimit,
+      stream: input.stream,
+      tools: input.tools,
+      toolChoice: input.toolChoice,
+      parallelToolCalls: input.parallelToolCalls,
+    });
+    return { body, parts: [], format: "json", warnings: [], videoMode: null };
+  }
   const schema = input.paramSchema || defaultChannelSchema(input.capability, input.upstreamModelKey);
   const canonicalAll = CANONICAL_FIELDS[input.capability] ?? [];
   const managedKeys = new Set(canonicalAll.filter((c) => c.managedByModes).map((c) => c.key));
@@ -2780,24 +3766,7 @@ export function buildChannelModelRequestBody(input: ChannelModelRequestBodyInput
     if (promptText !== null) parts.push({ type: "text", name: "prompt", value: promptText });
   } else {
     body.model = input.upstreamModelKey || "upstream-model";
-    if (input.capability === "text") {
-      const textRefs = Array.isArray(values.refImages)
-        ? (values.refImages as unknown[]).filter((item): item is string => typeof item === "string" && item.length > 0)
-        : [];
-      if (textRefs.length > 0 && input.protocol === "openai-chat") {
-        body.messages = [
-          {
-            role: "user",
-            content: [
-              { type: "text", text: input.prompt },
-              ...textRefs.map((url) => ({ type: "image_url", image_url: { url } })),
-            ],
-          },
-        ];
-      } else {
-        body.messages = [{ role: "user", content: input.prompt }];
-      }
-    } else if (input.capability === "video" && protocolReferenceLayout(input.protocol) === "content") {
+    if (input.capability === "video" && protocolReferenceLayout(input.protocol) === "content") {
       body.content = [{ type: "text", text: input.prompt }];
     } else {
       body.prompt = input.prompt;
@@ -3026,6 +3995,25 @@ export function buildChannelModelPreview(draft: ChannelModelPreviewInput): Chann
     }
   }
   const hasRefImages = fields.some((f) => f.key === "refImages");
+  const textCapabilities =
+    draft.capability === "text"
+      ? normalizeTextCapabilities(draft.textCapabilities, { protocol: draft.protocol }) ?? defaultTextCapabilities()
+      : null;
+  const textRefs: ResolvedTextMedia | undefined = textCapabilities
+    ? {
+        ...(textCapabilities.input.images.maxImages > 0 ? { images: ["https://example.test/ref.png"] } : {}),
+        ...(textCapabilities.input.videos.maxVideos > 0 ? { videos: ["https://example.test/ref.mp4"] } : {}),
+        ...(textCapabilities.input.audios.maxAudios > 0
+          ? {
+              audios: [
+                textCapabilities.request.audioInput === "input_audio"
+                  ? { data: "<base64>", format: "wav" as const }
+                  : "https://example.test/ref.wav",
+              ],
+            }
+          : {}),
+      }
+    : undefined;
   const resolvedEndpoint = resolveReferenceEndpoint(draft.capability, draft.executionConfig, hasRefImages);
   const built = buildChannelModelRequestBody({
     capability: draft.capability,
@@ -3033,11 +4021,14 @@ export function buildChannelModelPreview(draft: ChannelModelPreviewInput): Chann
     upstreamModelKey: draft.upstreamModelKey,
     paramSchema: schema,
     videoModes: draft.videoModes,
+    textCapabilities,
     executionConfig: draft.executionConfig,
     videoMode: modeKey || null,
     prompt,
     values,
     constants,
+    refs: textRefs,
+    thinkingLevel: "auto",
     endpointKey: resolvedEndpoint.endpointKey,
     hasRefImages,
   });
@@ -3061,9 +4052,16 @@ export function buildChannelModelPreview(draft: ChannelModelPreviewInput): Chann
   }
   const sampleSummary = summaryParts.join(" · ");
   const refDelivery = normalizeRefDelivery(draft.executionConfig.refDelivery);
+  const textAudioEnabled = draft.capability === "text" && (textCapabilities?.input.audios.maxAudios ?? 0) > 0;
+  const audioDeliveryInactive =
+    draft.capability === "text" && (!textAudioEnabled || textCapabilities?.request.audioInput === "input_audio");
   const refDeliverySummary = resolvedEndpoint.referenceFormat === "multipart"
     ? "文件类参考素材：multipart/form-data 文件 Part（存储后端流式直传，不使用 URL / Base64）"
     : refDeliveryKindsFor(draft.capability).map((kind) => {
+      if (audioDeliveryInactive && kind === "audio") {
+        const reason = textAudioEnabled ? "input_audio 始终读取原始字节" : "音频理解未开启";
+        return `${REF_KIND_LABELS[kind]}：不生效（${reason}）`;
+      }
       const configured = refDelivery[kind];
       const effective = REF_DELIVERY_SHORT_LABELS[refDeliveryKind(configured, draft.systemRefDelivery)];
       return `${REF_KIND_LABELS[kind]}：${configured === "inherit" ? `跟随系统（${effective}）` : `覆盖为 ${effective}`}`;
@@ -3092,6 +4090,7 @@ export interface CatalogOption {
   tags: string[];
   schema: ParamSchema;
   videoModes: VideoModes | null;
+  textCapabilities: PublicTextCapabilities | null;
 }
 
 export interface PublicModelCatalogEntry {
@@ -3392,6 +4391,7 @@ export interface ChannelModelWriteInput {
   enabled: boolean;
   paramSchema: ParamSchema;
   videoModes?: VideoModes | null;
+  textCapabilities?: TextModelCapabilities | null;
   executionConfig: ExecutionConfig;
 }
 
@@ -3746,17 +4746,28 @@ function builtinMappingTopLevelNames(mappings: readonly ExecutionMapping[] | nul
   return names;
 }
 
-/** 自定义参数 key 与固定字段 / 内置映射顶层目标的冲突校验（规则 3） */
+/** 自定义参数 key 与固定字段 / 内置映射顶层目标 / 文本保留键的冲突校验（规则 3 / 文本能力 Spec 5.2） */
 function validateCustomParamKeyConflicts(
   schema: ParamSchema,
   executionConfig: ExecutionConfig,
+  capability: ChannelCapability,
+  textCapabilities: TextModelCapabilities | null,
 ): ValidationIssue | null {
   const customKeys = new Set<string>();
   for (const raw of Array.isArray(schema?.customFields) ? schema.customFields : []) {
     if (raw && typeof raw.key === "string" && raw.key.trim()) customKeys.add(raw.key.trim());
   }
-  if (!customKeys.size) return null;
+  const reserved = capability === "text" && textCapabilities
+    ? new Set(textReservedKeys(textCapabilities.thinking))
+    : new Set<string>();
+  for (const key of customKeys) {
+    if (reserved.has(key)) return issue("custom_param.key_reserved", { key });
+  }
   const constants = isRecord(executionConfig.constants) ? executionConfig.constants : {};
+  for (const key of Object.keys(constants)) {
+    if (key && reserved.has(key)) return issue("exec.constants_reserved", { key });
+  }
+  if (!customKeys.size) return null;
   for (const key of Object.keys(constants)) {
     if (key && customKeys.has(key)) return issue("custom_param.key_conflict", { key });
   }
@@ -3767,6 +4778,19 @@ function validateCustomParamKeyConflicts(
 }
 
 /** 渠道模型整对象保存校验（规则 6）；数据库相关的唯一性与引用锁定由服务层判定。 */
+function validateTextCapabilitiesInput(
+  capability: ChannelCapability,
+  raw: unknown,
+  protocol: string,
+): ValidationIssue | null {
+  if (capability === "text") {
+    const parsed = parseTextCapabilities(raw, { protocol });
+    return parsed.ok ? null : issue("text_capabilities.invalid", { path: parsed.path });
+  }
+  if (raw === undefined || raw === null) return null;
+  return issue("text_capabilities.invalid", { path: "textCapabilities" });
+}
+
 export function validateChannelModelFields(input: ChannelModelWriteInput): ValidationIssue | null {
   const key = String(input.upstreamModelKey ?? "").trim();
   if (!key) return issue("channel_model.key_required");
@@ -3774,13 +4798,17 @@ export function validateChannelModelFields(input: ChannelModelWriteInput): Valid
   if (!isChannelCapability(input.capability)) return issue("channel_model.capability_invalid");
   const protocol = protocolById(input.protocol);
   if (!protocol || protocol.capability !== input.capability) return issue("channel_model.protocol_invalid");
+  const textIssue = validateTextCapabilitiesInput(input.capability, input.textCapabilities, protocol.id);
+  if (textIssue) return textIssue;
   const schemaIssue = validateParamSchema(input.capability, input.paramSchema);
   if (schemaIssue) return schemaIssue;
   const videoIssue = validateVideoModesInput(input.capability, input.videoModes ?? null);
   if (videoIssue) return videoIssue;
   const execIssue = validateExecutionConfigInput(input.capability, protocol.id, input.executionConfig);
   if (execIssue) return execIssue;
-  return validateCustomParamKeyConflicts(input.paramSchema, input.executionConfig);
+  const textCapabilities =
+    input.capability === "text" ? normalizeTextCapabilities(input.textCapabilities, { protocol: protocol.id }) : null;
+  return validateCustomParamKeyConflicts(input.paramSchema, input.executionConfig, input.capability, textCapabilities);
 }
 
 export interface PublicRouteInput {

@@ -14,6 +14,7 @@ import {
   normalizeTags,
   normalizeVideoModes,
   parseCustomParamField,
+  parseStoredTextCapabilities,
   type ChannelCapability,
   type ChannelCatalogEntry,
   type ChannelHeader,
@@ -26,6 +27,7 @@ import {
   type ParamField,
   type ParamSchema,
   type PublicModelRecord,
+  type TextModelCapabilities,
   type VideoModes,
 } from "@leosa/shared/channels";
 import { isRecord } from "@leosa/shared/object";
@@ -53,6 +55,7 @@ export interface ChannelModelParseSource {
   enabled: boolean;
   paramSchema: string;
   videoModes: string | null;
+  textCapabilities: string | null;
   executionConfig: string;
   createdAt: Date;
   updatedAt: Date;
@@ -183,6 +186,14 @@ export function toChannelRecord(
   };
 }
 
+function parseTextCapabilities(
+  text: string | null,
+  capability: ChannelCapability,
+): TextModelCapabilities | null {
+  if (capability !== "text") return null;
+  return parseStoredTextCapabilities(text === null ? null : parseJsonUnknown(text));
+}
+
 export function toChannelModelRecord(row: ChannelModelParseSource): ChannelModelRecord {
   const capability: ChannelCapability = isChannelCapability(row.capability) ? row.capability : "text";
   return {
@@ -194,6 +205,7 @@ export function toChannelModelRecord(row: ChannelModelParseSource): ChannelModel
     enabled: row.enabled,
     paramSchema: parseParamSchema(row.paramSchema, capability, row.upstreamModelKey),
     videoModes: parseVideoModes(row.videoModes, capability),
+    textCapabilities: parseTextCapabilities(row.textCapabilities, capability),
     executionConfig: parseExecutionConfig(row.executionConfig, capability, row.protocol, row.upstreamModelKey),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),

@@ -3,6 +3,7 @@ import {
   type ChannelModelRecord,
   type CustomParamField,
   defaultChannelSchema,
+  defaultTextCapabilities,
 } from "@leosa/shared/channels";
 import { describe, expect, it } from "vitest";
 
@@ -52,6 +53,7 @@ function channelModelRecord(overrides: Partial<ChannelModelRecord> = {}): Channe
     enabled: true,
     paramSchema: defaultChannelSchema("image", "flux-pro"),
     videoModes: null,
+    textCapabilities: overrides.capability === "text" ? defaultTextCapabilities() : null,
     executionConfig: buildExecutionTemplate("openai-image", "image", "flux-pro"),
     createdAt: TS,
     updatedAt: TS,

@@ -9,6 +9,7 @@ import {
   buildChannelModelRequestBody,
   buildExecutionTemplate,
   defaultChannelSchema,
+  defaultTextCapabilities,
   liveVideoModeKeys,
   normalizeSchemaParams,
   parameterFieldsOf,
@@ -63,6 +64,7 @@ function channelModel(input: {
     enabled: input.enabled ?? true,
     paramSchema: defaultChannelSchema(input.capability, `upstream-${input.id}`),
     videoModes: input.capability === "video" ? { supported: ["text_to_video"], default: "text_to_video", limits: {} } : null,
+    textCapabilities: input.capability === "text" ? defaultTextCapabilities() : null,
     executionConfig: buildExecutionTemplate(input.protocol, input.capability, `upstream-${input.id}`),
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
@@ -212,7 +214,7 @@ describe("resolveChannelModelPollUrl", () => {
 });
 
 describe("buildChannelModelRequestBody（运行时输入）", () => {
-  it("text openai-chat：固定字段、模型、提示词、映射与常量按模板写入", () => {
+  it("text openai-chat：固定字段、模型、提示词与常量写入，旧文本参数不再由前台 schema 映射", () => {
     const executionConfig = buildExecutionTemplate("openai-chat", "text", "gpt-4o");
     executionConfig.constants = { temperature: 0.1, custom: "keep" };
     const result = buildChannelModelRequestBody({
@@ -225,12 +227,11 @@ describe("buildChannelModelRequestBody（运行时输入）", () => {
     });
     expect(result.videoMode).toBeNull();
     expect(result.body).toEqual({
-      temperature: 0.5,
+      temperature: 0.1,
       custom: "keep",
       model: "gpt-4o",
       messages: [{ role: "user", content: "你好" }],
-      max_tokens: 512,
-      stream: true,
+      max_tokens: 16384,
     });
     expect(result.warnings).toEqual([]);
   });

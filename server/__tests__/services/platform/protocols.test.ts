@@ -10,6 +10,7 @@ import {
   buildExecutionTemplate,
   type ChannelCapability,
   defaultChannelSchema,
+  defaultTextCapabilities,
   type ExecutionConfig,
   materializeParamSchema,
 } from "@leosa/shared/channels";
@@ -20,7 +21,9 @@ import {
   extractB64Fields,
   extractChatCompletionText,
   extractChatToolCalls,
+  extractChatCompletionReasoning,
   extractSseDelta,
+  extractSseReasoning,
   extractUpstreamTaskId,
   isLiveProtocolForCapability,
   parsePollResult,
@@ -56,6 +59,7 @@ function snapshot(overrides: {
     upstreamModelKey: key,
     paramSchema: materializeParamSchema(capability, defaultChannelSchema(capability, key)),
     videoMode: overrides.videoMode ?? null,
+    textCapabilities: capability === "text" ? defaultTextCapabilities() : null,
     executionConfig: overrides.executionConfig ?? config(protocol, capability, key),
     route: { id: "route-1", priority: 1, weight: 1 },
     channelModelId: "cm-1",
@@ -164,9 +168,9 @@ describe("buildTaskUpstreamRequest", () => {
     expect(withImage.url).toBe("https://api.test/v1/chat/completions");
     expect(withImage.endpointKey).toBe("text.completions");
     expect(withImage.body.model).toBe("gpt-4o");
-    expect(withImage.body.temperature).toBe(0.3);
-    expect(withImage.body.max_tokens).toBe(1024);
-    expect(withImage.body.stream).toBe(true);
+    expect(withImage.body.temperature).toBeUndefined();
+    expect(withImage.body.max_tokens).toBe(16384);
+    expect(withImage.body.stream).toBeUndefined();
     expect(withImage.body.messages).toEqual([
       {
         role: "user",
@@ -392,6 +396,14 @@ describe("openai-chat 响应解析", () => {
     expect(extractSseDelta(JSON.stringify({ choices: [{ delta: { content: null }, text: "旧" }] }))).toBe("旧");
     expect(extractSseDelta("not json")).toBe("");
     expect(extractSseDelta(JSON.stringify({ choices: [] }))).toBe("");
+  });
+
+  it("extractSseReasoning / extractChatCompletionReasoning 提取思维链增量", () => {
+    expect(extractSseReasoning(JSON.stringify({ choices: [{ delta: { reasoning_content: "想" } }] }))).toBe("想");
+    expect(extractSseReasoning(JSON.stringify({ choices: [{ delta: { reasoning: "思考" } }] }))).toBe("思考");
+    expect(extractSseReasoning(JSON.stringify({ choices: [{ delta: { content: "正文" } }] }))).toBe("");
+    expect(extractChatCompletionReasoning({ choices: [{ message: { reasoning_content: "完整思维" } }] })).toBe("完整思维");
+    expect(extractChatCompletionReasoning({ choices: [{ message: { content: "正文" } }] })).toBe("");
   });
 
   it("ToolCallAccumulator 按 index 累积分片参数并解析 JSON", () => {
