@@ -2,9 +2,9 @@ import { testUid } from "../../helpers/test-ids";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => {
-  class UserAvatarKeyError extends Error {}
+  class UserImageKeyError extends Error {}
   return {
-    UserAvatarKeyError,
+    UserImageKeyError,
     authenticateRequest: vi.fn(),
     setAuthCookie: vi.fn(),
     getUserByUsername: vi.fn(),
@@ -44,7 +44,7 @@ vi.mock("@server/services/user/change-password", () => ({
 }));
 vi.mock("@server/services/user/update-profile", () => ({
   updateUser: mocks.updateUser,
-  UserAvatarKeyError: mocks.UserAvatarKeyError,
+  UserImageKeyError: mocks.UserImageKeyError,
 }));
 vi.mock("@server/core/auth", () => ({
   createAccessToken: mocks.createAccessToken,
@@ -365,12 +365,14 @@ describe("PUT me：密码与画像更新", () => {
       password: "new-secret",
       oldPassword: "old-secret",
       avatarKey: AVATAR_KEY,
+      agentAvatarKey: AVATAR_KEY,
       theme: "dark",
     });
 
     expect(res.status).toBe(200);
     expect(mocks.changePassword).toHaveBeenCalledWith(testUid(7), "hashed-new", {
       avatarKey: AVATAR_KEY,
+      agentAvatarKey: AVATAR_KEY,
       theme: "dark",
     });
     expect(mocks.updateUser).not.toHaveBeenCalled();
@@ -380,7 +382,7 @@ describe("PUT me：密码与画像更新", () => {
   it("密码与头像同改且头像校验失败：422，不重签、不单独写资料", async () => {
     mocks.getUserById.mockResolvedValue(makeUser({ hashedPassword: "old-hash" }));
     mocks.verifyPassword.mockResolvedValue(true);
-    mocks.changePassword.mockRejectedValue(new mocks.UserAvatarKeyError());
+    mocks.changePassword.mockRejectedValue(new mocks.UserImageKeyError());
 
     const res = await putMe({
       password: "new-secret",
@@ -447,11 +449,25 @@ describe("PUT me：密码与画像更新", () => {
 
   it("头像引用校验失败：映射 422，不透传为 500", async () => {
     mocks.getUserById.mockResolvedValue(makeUser());
-    mocks.updateUser.mockRejectedValue(new mocks.UserAvatarKeyError());
+    mocks.updateUser.mockRejectedValue(new mocks.UserImageKeyError());
 
     const res = await putMe({ avatarKey: AVATAR_KEY });
 
     expect(res.status).toBe(422);
     expect(((await res.json()) as { error: string }).error).toBe("common.invalid_request");
+  });
+
+  it("Agent 角色图片校验失败：映射 422；恢复默认（null）通过 schema 进入资料更新", async () => {
+    mocks.getUserById.mockResolvedValue(makeUser());
+    mocks.updateUser.mockRejectedValueOnce(new mocks.UserImageKeyError());
+
+    const failed = await putMe({ agentAvatarKey: AVATAR_KEY });
+    expect(failed.status).toBe(422);
+    expect(((await failed.json()) as { error: string }).error).toBe("common.invalid_request");
+
+    mocks.updateUser.mockResolvedValueOnce(undefined);
+    const restored = await putMe({ agentAvatarKey: null });
+    expect(restored.status).toBe(200);
+    expect(mocks.updateUser).toHaveBeenLastCalledWith(testUid(7), { agentAvatarKey: null });
   });
 });

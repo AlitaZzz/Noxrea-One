@@ -45,7 +45,7 @@ import { setAppLanguage } from "@/lib/i18n/config";
 
 import { PUBLIC_USER } from "./fixtures";
 
-const USER = { id: "01900000-0000-7000-8000-000000000001", username: "u", avatarKey: null, theme: "dark", language: "zh" };
+const USER = { id: "01900000-0000-7000-8000-000000000001", username: "u", avatarKey: null, agentAvatarKey: null, theme: "dark", language: "zh" };
 
 describe("auth store initialize 并发去重", () => {
   beforeEach(() => {
@@ -82,7 +82,7 @@ describe("auth store initialize 并发去重", () => {
     await useUserStore.getState().initialize();
 
     expect(Object.keys(useUserStore.getState().user!).sort()).toEqual(
-      ["avatarKey", "id", "language", "theme", "username"],
+      ["agentAvatarKey", "avatarKey", "id", "language", "theme", "username"],
     );
   });
 
@@ -215,7 +215,7 @@ describe("cacheUser cookie 写端收口", () => {
 
     expect(useUserStore.getState().sessionStatus).toBe("authenticated");
     expect(Object.keys(useUserStore.getState().user!).sort()).toEqual(
-      ["avatarKey", "id", "language", "theme", "username"],
+      ["agentAvatarKey", "avatarKey", "id", "language", "theme", "username"],
     );
     const cookie = decodeURIComponent(doc.cookie);
     expect(cookie).toContain('"username":"alice"');
@@ -232,7 +232,7 @@ describe("cacheUser cookie 写端收口", () => {
 
     expect(useUserStore.getState().sessionStatus).toBe("authenticated");
     expect(Object.keys(useUserStore.getState().user!).sort()).toEqual(
-      ["avatarKey", "id", "language", "theme", "username"],
+      ["agentAvatarKey", "avatarKey", "id", "language", "theme", "username"],
     );
   });
 

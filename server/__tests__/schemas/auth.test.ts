@@ -27,6 +27,13 @@ describe("认证请求契约", () => {
     ).toBe(true);
     expect(updateMeSchema.safeParse({ language: "zh" }).success).toBe(true);
   });
+
+  it("Agent 角色图片接受存储 key 与 null（恢复默认），拒绝外部 URL", () => {
+    const key = `01900000-0000-7000-8000-000000000001/${"a".repeat(2)}/${"a".repeat(64)}.webp`;
+    expect(updateMeSchema.safeParse({ agentAvatarKey: key }).success).toBe(true);
+    expect(updateMeSchema.safeParse({ agentAvatarKey: null }).success).toBe(true);
+    expect(updateMeSchema.safeParse({ agentAvatarKey: "https://example.com/a.webp" }).success).toBe(false);
+  });
 });
 
 describe("用户名归一化与密码原样保留", () => {

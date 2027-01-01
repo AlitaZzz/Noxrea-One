@@ -13,6 +13,7 @@ const CONTRACT = {
   id: "01900000-0000-7000-8000-000000000001",
   username: "alice",
   avatarKey: PUBLIC_USER.avatarKey,
+  agentAvatarKey: PUBLIC_USER.agentAvatarKey,
   theme: "light",
   language: "en",
 };
@@ -28,10 +29,12 @@ describe("toUserInfo 转换", () => {
 });
 
 describe("parseUserCookie 严格校验", () => {
-  it("合法 cookie 原样还原（avatarKey 允许为 null）", () => {
+  it("合法 cookie 原样还原（avatarKey / agentAvatarKey 允许为 null）", () => {
     expect(parseUserCookie(encode(CONTRACT))).toEqual(CONTRACT);
     expect(parseUserCookie(encode({ ...CONTRACT, avatarKey: null })))
       .toEqual({ ...CONTRACT, avatarKey: null });
+    expect(parseUserCookie(encode({ ...CONTRACT, agentAvatarKey: null })))
+      .toEqual({ ...CONTRACT, agentAvatarKey: null });
   });
 
   it("多余字段不透传", () => {
@@ -43,6 +46,7 @@ describe("parseUserCookie 严格校验", () => {
     expect(parseUserCookie(encode({ ...CONTRACT, id: "1" }))).toBeNull();
     expect(parseUserCookie(encode({ ...CONTRACT, id: 1 }))).toBeNull();
     expect(parseUserCookie(encode({ ...CONTRACT, avatarKey: 5 }))).toBeNull();
+    expect(parseUserCookie(encode({ ...CONTRACT, agentAvatarKey: 5 }))).toBeNull();
     expect(parseUserCookie(encode({ ...CONTRACT, theme: 1 }))).toBeNull();
     expect(parseUserCookie(encode({ ...CONTRACT, language: null }))).toBeNull();
   });

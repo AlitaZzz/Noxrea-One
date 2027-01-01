@@ -116,7 +116,7 @@ describe.skipIf(!databaseTestsEnabled)("用户表升级（真实 PostgreSQL 库�
       hashedPassword: "secret-hash", role: "admin", email: "a@example.com", tokenVersion: 3,
     }));
 
-    expect(pub).toMatchObject({ role: "admin", email: "a@example.com" });
+    expect(pub).toMatchObject({ role: "admin", email: "a@example.com", agentAvatarKey: null });
     const serialized = JSON.stringify(pub);
     expect(serialized).not.toContain("secret-hash");
     expect(serialized).not.toContain("tokenVersion");

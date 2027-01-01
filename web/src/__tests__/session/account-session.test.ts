@@ -32,7 +32,7 @@ import { initializeSession, login, logout, savePreference, useSessionUser } from
 import { useModelCatalogStore } from "@/lib/model-catalog-store";
 import { SessionChangedError } from "@/lib/session-lifecycle";
 
-const userA = { id: "01900000-0000-7000-8000-000000000001", username: "a", avatarKey: null, theme: "dark", language: "zh" };
+const userA = { id: "01900000-0000-7000-8000-000000000001", username: "a", avatarKey: null, agentAvatarKey: null, theme: "dark", language: "zh" };
 const userB = { ...userA, id: "01900000-0000-7000-8000-000000000002", username: "b" };
 function summary(id: number) {
   return { folders: [{ id, name: `Folder ${id}`, scope: "personal", kind: "normal", parentId: null,
@@ -105,6 +105,15 @@ describe("account-owned state lifetime", () => {
             tags: [],
             schema: { version: 1, fields: [] },
             videoModes: null,
+            textCapabilities: {
+              input: {
+                images: { maxImages: 0, maxImageBytes: 0 },
+                videos: { maxVideos: 0, maxVideoBytes: 0 },
+                audios: { maxAudios: 0, maxAudioBytes: 0 },
+              },
+              limits: { contextWindowTokens: 128000, maxOutputTokens: 16384 },
+              thinking: { levels: [], default: "" },
+            },
           }],
         }],
       });

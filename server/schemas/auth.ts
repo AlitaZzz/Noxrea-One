@@ -36,6 +36,12 @@ export const updateMeSchema = z
   .object({
     // 头像引用：存储 key（{userId}/{hash[:2]}/{hash}{ext}）；头像只来自上传，无外部 URL 值域
     avatarKey: z.string().refine(isStorageKey, { message: "头像引用须为存储 key" }).optional(),
+    // Agent 角色入口图片：存储 key 或 null（恢复默认角色图）
+    agentAvatarKey: z
+      .string()
+      .refine(isStorageKey, { message: "Agent 角色图片引用须为存储 key" })
+      .nullable()
+      .optional(),
     theme: z.string().max(10).optional(),
     language: z.string().max(10).optional(),
     password: newPasswordSchema.optional(),

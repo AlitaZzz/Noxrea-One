@@ -33,7 +33,7 @@ vi.mock("@server/services/storage/ownership", () => ({
   isKeyOwner: mocks.isKeyOwner,
 }));
 
-import { updateUser, UserAvatarKeyError } from "@server/services/user/update-profile";
+import { updateUser, UserImageKeyError } from "@server/services/user/update-profile";
 
 const USER_ID = "01900000-0000-7000-8000-000000000007";
 const HASH = "a".repeat(64);
@@ -84,32 +84,32 @@ describe("头像校验链（先验后写）", () => {
     );
   });
 
-  it("非存储 key 形态（外部 URL）：写库前抛 UserAvatarKeyError", async () => {
+  it("非存储 key 形态（外部 URL）：写库前抛 UserImageKeyError", async () => {
     await expect(
       updateUser(USER_ID, { avatarKey: "https://example.com/a.png" }),
-    ).rejects.toBeInstanceOf(UserAvatarKeyError);
+    ).rejects.toBeInstanceOf(UserImageKeyError);
 
     expect(mocks.updateUserFieldsTx).not.toHaveBeenCalled();
     expect(mocks.hasFileObjectTx).not.toHaveBeenCalled();
     expect(mocks.replaceSourceFileRefTx).not.toHaveBeenCalled();
   });
 
-  it("key 内嵌属主不是当前用户：写库前抛 UserAvatarKeyError", async () => {
+  it("key 内嵌属主不是当前用户：写库前抛 UserImageKeyError", async () => {
     mocks.isKeyOwner.mockReturnValue(false);
 
     await expect(updateUser(USER_ID, { avatarKey: AVATAR_KEY })).rejects.toBeInstanceOf(
-      UserAvatarKeyError,
+      UserImageKeyError,
     );
 
     expect(mocks.hasFileObjectTx).not.toHaveBeenCalled();
     expect(mocks.updateUserFieldsTx).not.toHaveBeenCalled();
   });
 
-  it("对象行缺失：写库前抛 UserAvatarKeyError，不造惰性聚合行", async () => {
+  it("对象行缺失：写库前抛 UserImageKeyError，不造惰性聚合行", async () => {
     mocks.hasFileObjectTx.mockResolvedValue(false);
 
     await expect(updateUser(USER_ID, { avatarKey: AVATAR_KEY })).rejects.toBeInstanceOf(
-      UserAvatarKeyError,
+      UserImageKeyError,
     );
 
     expect(mocks.updateUserFieldsTx).not.toHaveBeenCalled();
@@ -131,6 +131,56 @@ describe("头像校验链（先验后写）", () => {
     await updateUser(USER_ID, { theme: "dark" });
 
     expect(mocks.hasFileObjectTx).not.toHaveBeenCalled();
+    expect(mocks.replaceSourceFileRefTx).not.toHaveBeenCalled();
+  });
+});
+
+describe("Agent 角色图片校验链与独立账本来源", () => {
+  it("合法 key：校验归属与对象存在性后写行，并按 agent_avatar 来源整替账本", async () => {
+    await updateUser(USER_ID, { agentAvatarKey: AVATAR_KEY });
+
+    expect(mocks.isKeyOwner).toHaveBeenCalledWith(AVATAR_KEY, USER_ID);
+    expect(mocks.hasFileObjectTx).toHaveBeenCalledWith(TX, USER_ID, HASH);
+    expect(mocks.updateUserFieldsTx).toHaveBeenCalledWith(TX, USER_ID, { agentAvatarKey: AVATAR_KEY });
+    expect(mocks.replaceSourceFileRefTx).toHaveBeenCalledWith(
+      TX,
+      { userId: USER_ID, sourceType: "agent_avatar", sourceId: USER_ID },
+      AVATAR_KEY,
+    );
+  });
+
+  it("同时更新头像与角色图片：分别整替 avatar / agent_avatar 两个来源", async () => {
+    await updateUser(USER_ID, { avatarKey: AVATAR_KEY, agentAvatarKey: AVATAR_KEY });
+
+    expect(mocks.replaceSourceFileRefTx).toHaveBeenCalledWith(
+      TX,
+      { userId: USER_ID, sourceType: "avatar", sourceId: USER_ID },
+      AVATAR_KEY,
+    );
+    expect(mocks.replaceSourceFileRefTx).toHaveBeenCalledWith(
+      TX,
+      { userId: USER_ID, sourceType: "agent_avatar", sourceId: USER_ID },
+      AVATAR_KEY,
+    );
+  });
+
+  it("agentAvatarKey=null 表示恢复默认：跳过校验，账本按 agent_avatar 来源清空", async () => {
+    await updateUser(USER_ID, { agentAvatarKey: null });
+
+    expect(mocks.hasFileObjectTx).not.toHaveBeenCalled();
+    expect(mocks.replaceSourceFileRefTx).toHaveBeenCalledWith(
+      TX,
+      { userId: USER_ID, sourceType: "agent_avatar", sourceId: USER_ID },
+      null,
+    );
+  });
+
+  it("角色图片非法时先验后写：不写用户行，也不触碰头像账本", async () => {
+    await expect(
+      updateUser(USER_ID, { avatarKey: AVATAR_KEY, agentAvatarKey: "https://example.com/a.webp" }),
+    ).rejects.toBeInstanceOf(UserImageKeyError);
+
+    expect(mocks.updateUserFieldsTx).not.toHaveBeenCalled();
     expect(mocks.replaceSourceFileRefTx).not.toHaveBeenCalled();
   });
 });

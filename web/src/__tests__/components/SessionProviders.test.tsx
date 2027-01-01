@@ -19,7 +19,7 @@ vi.mock("@/lib/upload-formats", () => ({ loadUploadFormats: mocks.loadUploadForm
 import { login, logout, savePreference } from "@/entities/user";
 import { AppProviders } from "@/providers/AppProviders";
 
-const userA = { id: "01900000-0000-7000-8000-000000000001", username: "a", avatarKey: null, theme: "dark", language: "zh" };
+const userA = { id: "01900000-0000-7000-8000-000000000001", username: "a", avatarKey: null, agentAvatarKey: null, theme: "dark", language: "zh" };
 const userB = { ...userA, id: "01900000-0000-7000-8000-000000000002", username: "b" };
 
 beforeEach(async () => {

@@ -17,7 +17,7 @@ import {
 import { changePassword } from "@server/services/user/change-password";
 import {
   updateUser,
-  UserAvatarKeyError,
+  UserImageKeyError,
 } from "@server/services/user/update-profile";
 import type { User } from "@server/core/database/generated/client";
 import { createAccessToken, hashPassword, verifyPassword } from "@server/core/auth";
@@ -207,7 +207,7 @@ router.put("/api/auth/me", async (c) => {
       await updateUser(auth.user.id, profile);
     }
   } catch (err) {
-    if (err instanceof UserAvatarKeyError) return failCode(422, "common.invalid_request");
+    if (err instanceof UserImageKeyError) return failCode(422, "common.invalid_request");
     throw err;
   }
 

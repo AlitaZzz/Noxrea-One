@@ -19,6 +19,7 @@ export function toUserInfo(user: UserInfo): UserInfo {
     id: user.id,
     username: user.username,
     avatarKey: user.avatarKey,
+    agentAvatarKey: user.agentAvatarKey,
     theme: user.theme,
     language: user.language,
   };
@@ -31,6 +32,7 @@ function isUserInfo(value: unknown): value is UserInfo {
     isUuid(u.id) &&
     typeof u.username === "string" &&
     (u.avatarKey === null || typeof u.avatarKey === "string") &&
+    (u.agentAvatarKey === null || typeof u.agentAvatarKey === "string") &&
     typeof u.theme === "string" &&
     typeof u.language === "string"
   );

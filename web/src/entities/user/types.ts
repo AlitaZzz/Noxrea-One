@@ -14,6 +14,8 @@ export interface UserInfo {
   username: string;
   /** 头像引用：存储 key（{userId}/{hash[:2]}/{hash}{ext}，头像只来自上传）；访问地址由 useFileAccessUrl 换取 */
   avatarKey: string | null;
+  /** Agent 角色入口图片：存储 key；null 使用默认角色图；访问地址由 ResolvedImage 换取 */
+  agentAvatarKey: string | null;
   theme: string;
   language: string;
 }
@@ -41,6 +43,7 @@ export interface MeResponse extends SessionUserPayload {
 /** 账户资料局部更新：只提交实际变更的字段，密码修改必须同时提供旧密码。 */
 export interface ProfilePatch {
   avatarKey?: string;
+  agentAvatarKey?: string | null;
   password?: string;
   oldPassword?: string;
 }

@@ -9,7 +9,9 @@ const mocks = vi.hoisted(() => ({
   canvasToBlob: vi.fn(),
   feedback: { message: { error: vi.fn(), info: vi.fn(), success: vi.fn() } },
   userState: {
-    user: { id: "01900000-0000-7000-8000-000000000001", username: "tester", avatarKey: null, theme: "light", language: "zh" },
+    user: { id: "01900000-0000-7000-8000-000000000001", username: "tester", avatarKey: null, agentAvatarKey: null, theme: "light", language: "zh" } as {
+      id: string; username: string; avatarKey: string | null; agentAvatarKey: string | null; theme: string; language: string;
+    },
     storage: null,
     refreshStorage: vi.fn(),
   },
@@ -46,6 +48,23 @@ describe("account modals", () => {
 
     await waitFor(() => expect(saveButton).not.toBeDisabled());
     expect(mocks.feedback.message.error).toHaveBeenCalledWith("保存失败");
+  });
+
+  it("restores the default Agent character by submitting agentAvatarKey: null", async () => {
+    const originalUser = mocks.userState.user;
+    mocks.userState.user = { ...originalUser, agentAvatarKey: "01900000-0000-7000-8000-000000000001/aa/" + "a".repeat(64) + ".webp" };
+    mocks.updateProfile.mockResolvedValueOnce({ id: "01900000-0000-7000-8000-000000000001" });
+    try {
+      render(<SettingsModal open onClose={vi.fn()} />);
+      fireEvent.click(screen.getByRole("button", { name: "恢复默认" }));
+      fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
+
+      await waitFor(() =>
+        expect(mocks.updateProfile).toHaveBeenCalledWith({ agentAvatarKey: null }),
+      );
+    } finally {
+      mocks.userState.user = originalUser;
+    }
   });
 
   it("rejects a new password shorter than the shared minimum length", async () => {

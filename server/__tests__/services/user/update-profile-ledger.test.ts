@@ -14,7 +14,7 @@ import { databaseTestsEnabled, setupTestDatabase } from "../../helpers/test-data
 
 let prisma: PrismaClient | null = null;
 let updateUser: typeof import("@server/services/user/update-profile").updateUser = null!;
-let UserAvatarKeyError: typeof import("@server/services/user/update-profile").UserAvatarKeyError = null!;
+let UserImageKeyError: typeof import("@server/services/user/update-profile").UserImageKeyError = null!;
 let cleanup: (() => Promise<void>) | null = null;
 
 beforeAll(async () => {
@@ -23,7 +23,7 @@ beforeAll(async () => {
   const service = await import("@server/services/user/update-profile");
   prisma = client.prisma;
   updateUser = service.updateUser;
-  UserAvatarKeyError = service.UserAvatarKeyError;
+  UserImageKeyError = service.UserImageKeyError;
 }, 60_000);
 
 afterAll(async () => {
@@ -54,9 +54,9 @@ beforeEach(async () => {
   await prisma!.user.deleteMany();
 });
 
-const ledgerRow = (userId: string, hash: string) =>
+const ledgerRow = (userId: string, hash: string, sourceType = "avatar") =>
   prisma!.fileRef.findFirst({
-    where: { userId, sourceType: "avatar", sourceId: String(userId), hash },
+    where: { userId, sourceType, sourceId: String(userId), hash },
   });
 const objectRow = (userId: string, hash: string) =>
   prisma!.fileObject.findUnique({ where: { userId_hash: { userId, hash } } });
@@ -95,6 +95,24 @@ describe.skipIf(!databaseTestsEnabled)("updateUser 头像账本同步（真实 P
     expect((await prisma!.user.findUnique({ where: { id: u.id } }))?.avatarKey).toBeNull();
   });
 
+  it("Agent 角色图片：按 agent_avatar 来源独立登记，与头像互不覆盖", async () => {
+    const u = await setupUserWithObjects();
+    await updateUser(u.id, { avatarKey: u.key1, agentAvatarKey: u.key2 });
+
+    expect(await ledgerRow(u.id, H1, "avatar")).toMatchObject({ count: 1 });
+    expect(await ledgerRow(u.id, H2, "agent_avatar")).toMatchObject({ count: 1 });
+    expect((await objectRow(u.id, H1))?.refCount).toBe(1);
+    expect((await objectRow(u.id, H2))?.refCount).toBe(1);
+
+    await updateUser(u.id, { agentAvatarKey: null });
+
+    expect(await ledgerRow(u.id, H1, "avatar")).toMatchObject({ count: 1 });
+    expect(await ledgerRow(u.id, H2, "agent_avatar")).toBeNull();
+    expect((await objectRow(u.id, H1))?.refCount).toBe(1);
+    expect((await objectRow(u.id, H2))?.refCount).toBe(0);
+    expect((await prisma!.user.findUnique({ where: { id: u.id } }))?.agentAvatarKey).toBeNull();
+  });
+
   it("白名单外字段（hashedPassword/role）被丢弃，theme 正常更新", async () => {
     const u = await setupUserWithObjects();
 
@@ -124,7 +142,7 @@ describe.skipIf(!databaseTestsEnabled)("updateUser 头像账本同步（真实 P
     await updateUser(u.id, { avatarKey: u.key1 });
 
     await expect(updateUser(u.id, { avatarKey: "https://example.com/a.png" })).rejects.toBeInstanceOf(
-      UserAvatarKeyError,
+      UserImageKeyError,
     );
 
     expect((await prisma!.user.findUnique({ where: { id: u.id } }))?.avatarKey).toBe(u.key1);
@@ -132,12 +150,12 @@ describe.skipIf(!databaseTestsEnabled)("updateUser 头像账本同步（真实 P
     expect((await objectRow(u.id, H1))?.refCount).toBe(1);
   });
 
-  it("非值域形态 fail-closed：抛 UserAvatarKeyError，事务回滚用户行与账本零变更", async () => {
+  it("非值域形态 fail-closed：抛 UserImageKeyError，事务回滚用户行与账本零变更", async () => {
     const u = await setupUserWithObjects();
     await updateUser(u.id, { avatarKey: u.key1 });
 
     await expect(updateUser(u.id, { avatarKey: "javascript:alert(1)" })).rejects.toBeInstanceOf(
-      UserAvatarKeyError,
+      UserImageKeyError,
     );
 
     expect((await prisma!.user.findUnique({ where: { id: u.id } }))?.avatarKey).toBe(u.key1);
@@ -152,7 +170,7 @@ describe.skipIf(!databaseTestsEnabled)("updateUser 头像账本同步（真实 P
     const [, pair, hash] = u.key1.split("/");
     const foreignKey = `01900000-0000-7000-8000-0000000003e7/${pair}/${hash}`;
     await expect(updateUser(u.id, { avatarKey: foreignKey })).rejects.toBeInstanceOf(
-      UserAvatarKeyError,
+      UserImageKeyError,
     );
 
     expect((await prisma!.user.findUnique({ where: { id: u.id } }))?.avatarKey).toBe(u.key1);
@@ -165,7 +183,7 @@ describe.skipIf(!databaseTestsEnabled)("updateUser 头像账本同步（真实 P
     const ghostKey = `${u.id}/${ghostHash.slice(0, 2)}/${ghostHash}.png`;
 
     await expect(updateUser(u.id, { avatarKey: ghostKey })).rejects.toBeInstanceOf(
-      UserAvatarKeyError,
+      UserImageKeyError,
     );
 
     // 事务整体回滚：user 行未落 ghost key，账本零写入

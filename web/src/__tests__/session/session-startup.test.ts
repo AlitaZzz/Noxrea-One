@@ -11,7 +11,7 @@ vi.mock("@/lib/i18n/config", () => ({
 
 import { initializeSession, login } from "@/entities/user";
 
-const userA = { id: "01900000-0000-7000-8000-000000000001", username: "a", avatarKey: null, theme: "dark", language: "zh" };
+const userA = { id: "01900000-0000-7000-8000-000000000001", username: "a", avatarKey: null, agentAvatarKey: null, theme: "dark", language: "zh" };
 const userB = { ...userA, id: "01900000-0000-7000-8000-000000000002", username: "b" };
 
 function deferred<T>() {

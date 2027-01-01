@@ -45,7 +45,7 @@ import { UnauthorizedError } from "@/lib/api/client";
 
 import { PUBLIC_USER } from "./fixtures";
 
-const USER = { id: "01900000-0000-7000-8000-000000000001", username: "alice", avatarKey: null, theme: "dark", language: "zh" };
+const USER = { id: "01900000-0000-7000-8000-000000000001", username: "alice", avatarKey: null, agentAvatarKey: null, theme: "dark", language: "zh" };
 const STORAGE = { usedBytes: 10, quotaBytes: null };
 
 /** 去掉服务端角色字段，模拟未扩展 role 的响应 */
@@ -104,6 +104,7 @@ describe("会话角色内存态", () => {
 
     expect(useUserStore.getState().role).toBe("admin");
     expect(Object.keys(useUserStore.getState().user!).sort()).toEqual([
+      "agentAvatarKey",
       "avatarKey",
       "id",
       "language",

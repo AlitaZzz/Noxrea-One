@@ -1,13 +1,14 @@
 /**
  * 账户设置弹窗。
- * 展示当前登录用户的用户名（登录身份，不可修改）与存储用量，修改头像（经裁剪弹窗上传）
- * 与登录密码，保存后同步更新 entities/user 中的用户信息与存储摘要。与模型 / 渠道配置无关。
+ * 展示当前登录用户的用户名（登录身份，不可修改）与存储用量，修改头像（经裁剪弹窗上传）、
+ * Agent 角色入口图片（按原比例压缩上传，可恢复默认）与登录密码，保存后同步更新
+ * entities/user 中的用户信息与存储摘要。与模型 / 渠道配置无关。
  */
 
 "use client";
 
 import { AUTH_PASSWORD_MAX_BYTES, AUTH_PASSWORD_MIN_LENGTH, passwordByteLength } from "@leosa/shared/auth";
-import { useEffect, useRef, useState } from "react";
+import { type ChangeEvent, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ResolvedImage } from "@/components/media/ResolvedMedia";
@@ -19,10 +20,13 @@ import { Label } from "@/components/ui/label";
 import { PasswordInput } from "@/components/ui/password-input";
 import { Switch } from "@/components/ui/switch";
 import { useAppFeedback } from "@/components/ui/use-app-feedback";
+import { uploadOne } from "@/entities/asset";
 import { type ProfilePatch, refreshStorage, updateProfile, useCurrentUser, useUserStorage } from "@/entities/user";
+import { AGENT_LAUNCHER_DEFAULT_IMAGE } from "@/lib/constants";
 import { useNotificationPreferences } from "@/lib/notification-preferences";
 import { formatBytes } from "@/lib/utils/format";
 
+import { AgentAvatarImageError, prepareAgentAvatarFile } from "./agent-avatar-image";
 import AvatarCropModal from "./AvatarCropModal";
 
 interface Props {
@@ -40,9 +44,12 @@ export default function SettingsModal({ open, onClose }: Props) {
   const setGenerationNotice = useNotificationPreferences((state) => state.setGenerationNotice);
   const setGenerationSound = useNotificationPreferences((state) => state.setGenerationSound);
   const fileRef = useRef<HTMLInputElement>(null);
+  const agentFileRef = useRef<HTMLInputElement>(null);
 
   // 头像以存储 key 为真相：提交 key，展示 URL 由渲染期派生
   const [avatarKey, setAvatarKey] = useState<string | null>(null);
+  const [agentAvatarKey, setAgentAvatarKey] = useState<string | null>(null);
+  const [agentUploading, setAgentUploading] = useState(false);
   const [oldPw, setOldPw] = useState("");
   const [newPw, setNewPw] = useState("");
   const [cropFile, setCropFile] = useState<File | null>(null);
@@ -57,6 +64,7 @@ export default function SettingsModal({ open, onClose }: Props) {
     setPrevUserKey(userKey);
     if (userKey !== null && user) {
       setAvatarKey(user.avatarKey);
+      setAgentAvatarKey(user.agentAvatarKey);
       setOldPw("");
       setNewPw("");
     }
@@ -77,6 +85,7 @@ export default function SettingsModal({ open, onClose }: Props) {
     try {
       const body: ProfilePatch = {};
       if (avatarKey && avatarKey !== user?.avatarKey) body.avatarKey = avatarKey;
+      if (agentAvatarKey !== (user?.agentAvatarKey ?? null)) body.agentAvatarKey = agentAvatarKey;
       // 密码不做 trim：纯空格也是用户输入，按原始值提交并由长度规则校验
       if (newPw.length > 0) {
         if (newPw.length < AUTH_PASSWORD_MIN_LENGTH) { message.error(t("error.auth.password_length")); return; }
@@ -94,6 +103,45 @@ export default function SettingsModal({ open, onClose }: Props) {
     } catch (e: unknown) { message.error(e instanceof Error ? e.message : t("auth.saveFailed")); }
     finally { setSaving(false); }
   };
+
+  const handleAgentAvatarChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    setAgentUploading(true);
+    try {
+      let prepared: { blob: Blob; filename: string };
+      try {
+        prepared = await prepareAgentAvatarFile(file);
+      } catch (error) {
+        if (error instanceof AgentAvatarImageError && error.code === "gif_too_large") {
+          message.error(t("auth.agentAvatarGifTooLarge"));
+        } else if (error instanceof AgentAvatarImageError && error.code === "gif_dimensions_too_large") {
+          message.error(t("auth.agentAvatarGifDimensionsTooLarge"));
+        } else {
+          message.error(t("auth.agentAvatarLoadFailed"));
+        }
+        return;
+      }
+      const result = await uploadOne(prepared.blob, prepared.filename, "derived");
+      if (result?.key) {
+        setAgentAvatarKey(result.key);
+        message.success(t("auth.agentAvatarUploaded"));
+      } else {
+        message.error(t("auth.agentAvatarUploadFailed"));
+      }
+    } catch {
+      message.error(t("auth.agentAvatarUploadFailed"));
+    } finally {
+      setAgentUploading(false);
+    }
+  };
+
+  const defaultAgentPreview = (
+    // 静态资源不走托管解析，直接按原比例展示
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src={AGENT_LAUNCHER_DEFAULT_IMAGE} alt="" className="h-full w-full object-contain" />
+  );
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => { if (!nextOpen) onClose(); }}>
@@ -176,6 +224,55 @@ export default function SettingsModal({ open, onClose }: Props) {
 
           <section className="mt-6 space-y-3 border-t border-border pt-6">
             <div className="space-y-1">
+              <h3 className="text-sm font-medium text-foreground">{t("auth.agentAvatarTitle")}</h3>
+              <p className="text-xs text-muted-foreground">{t("auth.agentAvatarDescription")}</p>
+            </div>
+            <div className="flex items-center gap-4 rounded-lg border border-border bg-muted/20 p-4">
+              <div className="flex h-28 w-20 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-background/60 p-1">
+                {agentAvatarKey ? (
+                  <ResolvedImage value={agentAvatarKey} alt="" className="h-full w-full object-contain" fallback={defaultAgentPreview} />
+                ) : (
+                  defaultAgentPreview
+                )}
+              </div>
+              <div className="min-w-0 flex-1 space-y-2">
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={saving || agentUploading}
+                    loading={agentUploading}
+                    onClick={() => agentFileRef.current?.click()}
+                  >
+                    {t("auth.uploadAgentAvatar")}
+                  </Button>
+                  {agentAvatarKey && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={saving || agentUploading}
+                      onClick={() => setAgentAvatarKey(null)}
+                    >
+                      {t("auth.restoreDefaultAgentAvatar")}
+                    </Button>
+                  )}
+                </div>
+                <p className="text-xs text-muted-foreground">{t("auth.agentAvatarHint")}</p>
+              </div>
+              <input
+                ref={agentFileRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/avif,image/gif"
+                className="hidden"
+                onChange={(e) => { void handleAgentAvatarChange(e); }}
+              />
+            </div>
+          </section>
+
+          <section className="mt-6 space-y-3 border-t border-border pt-6">
+            <div className="space-y-1">
               <h3 className="text-sm font-medium text-foreground">{t("notifications.title")}</h3>
               <p className="text-xs text-muted-foreground">{t("notifications.description")}</p>
             </div>
@@ -214,7 +311,7 @@ export default function SettingsModal({ open, onClose }: Props) {
           <DialogClose asChild>
             <Button type="button" variant="outline" disabled={saving}>{t("common.cancel")}</Button>
           </DialogClose>
-          <Button type="button" variant="default" onClick={handleSave} loading={saving}>{t("auth.saveChanges")}</Button>
+          <Button type="button" variant="default" onClick={handleSave} loading={saving} disabled={agentUploading}>{t("auth.saveChanges")}</Button>
         </DialogFooter>
         <AvatarCropModal open={cropOpen} file={cropFile} onDone={(key) => { setAvatarKey(key); setCropOpen(false); }} onClose={() => setCropOpen(false)} />
       </DialogContent>

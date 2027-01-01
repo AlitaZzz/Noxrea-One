@@ -12,6 +12,10 @@ import { CANVAS_DOCUMENT_DEFAULTS, CANVAS_NODE_TYPES } from "@leosa/shared/canva
 import type { ViewportState } from "@/lib/types/canvas";
 import type { TaskBinding } from "@/lib/types/canvas";
 
+// Agent 角色入口
+/** 默认 Agent 角色入口图片（静态资源；用户自定义图片由账号设置上传至存储并以 key 同步） */
+export const AGENT_LAUNCHER_DEFAULT_IMAGE = "/agent/launcher-default.webp";
+
 // Viewport
 export const DEFAULT_VIEWPORT: ViewportState = { ...CANVAS_DOCUMENT_DEFAULTS.viewport };
 export const MIN_ZOOM = 0.1;

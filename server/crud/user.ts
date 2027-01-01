@@ -59,6 +59,7 @@ export async function touchLastLogin(id: string) {
 /** 用户可更新字段白名单：类型即边界，事务原语不暴露白名单之外的能力。 */
 export type UpdatableUserFields = {
   avatarKey?: string | null;
+  agentAvatarKey?: string | null;
   theme?: string;
   language?: string;
   isActive?: boolean;
@@ -79,6 +80,7 @@ export function toPublicUser(user: User) {
     email: user.email,
     role: user.role,
     avatarKey: user.avatarKey,
+    agentAvatarKey: user.agentAvatarKey,
     theme: user.theme,
     language: user.language,
     isActive: user.isActive,
