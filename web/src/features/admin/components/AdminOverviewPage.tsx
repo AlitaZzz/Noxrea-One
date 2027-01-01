@@ -50,8 +50,8 @@ import { AdminTrendChart } from "./AdminTrendChart";
 type Severity = "ok" | "warn" | "bad";
 
 const SEVERITY_ICON_CLASS: Record<Severity, string> = {
-  ok: "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400",
-  warn: "bg-amber-500/15 text-amber-600 dark:text-amber-400",
+  ok: "bg-success/12 text-success ",
+  warn: "bg-warning/15 text-warning ",
   bad: "bg-destructive/10 text-destructive",
 };
 
@@ -185,7 +185,7 @@ function OverviewBody({ data }: { data: AdminOverviewResponse }) {
           value={formatCount(users.total)}
         >
           <div className="flex items-center gap-1.5">
-            <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+            <span className="font-semibold text-success ">
               {t("admin.overview.kpi.usersNew", { count: formatCount(users.newInRange) })}
             </span>
           </div>
@@ -240,7 +240,7 @@ function OverviewBody({ data }: { data: AdminOverviewResponse }) {
           }
           iconClassName={
             healthy
-              ? "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400"
+              ? "bg-success/12 text-success "
               : "bg-destructive/10 text-destructive"
           }
           value={
@@ -250,7 +250,7 @@ function OverviewBody({ data }: { data: AdminOverviewResponse }) {
                 className={cn(
                   "inline-flex items-center rounded-md px-1.5 text-[11px] leading-5 font-medium",
                   healthy
-                    ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-400"
+                    ? "bg-success/12 text-success "
                     : "bg-destructive/10 text-destructive",
                 )}
               >

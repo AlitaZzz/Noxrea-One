@@ -91,7 +91,7 @@ function StatusPill({ ok, label }: { ok: boolean; label: string }) {
       className={cn(
         "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium whitespace-nowrap",
         ok
-          ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-400"
+          ? "bg-success/12 text-success "
           : "bg-destructive/10 text-destructive",
       )}
     >
@@ -178,7 +178,7 @@ function CheckCell({
       <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
         <span
           aria-hidden="true"
-          className={cn("size-1.5 shrink-0 rounded-full", ok ? "bg-emerald-500" : "bg-destructive")}
+          className={cn("size-1.5 shrink-0 rounded-full", ok ? "bg-success" : "bg-destructive")}
         />
         <span className="min-w-0">{t(`${base}.label`)}</span>
       </div>
@@ -895,7 +895,7 @@ function HealthBody({ data }: { data: AdminHealthResponse }) {
             className={cn(
               "flex size-11 shrink-0 items-center justify-center rounded-full",
               ready
-                ? "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400"
+                ? "bg-success/12 text-success "
                 : "bg-destructive/10 text-destructive",
             )}
           >
@@ -917,7 +917,7 @@ function HealthBody({ data }: { data: AdminHealthResponse }) {
             className={cn(
               "inline-flex items-center rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap",
               ready
-                ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-400"
+                ? "bg-success/12 text-success "
                 : "bg-destructive/10 text-destructive",
             )}
           >

@@ -45,121 +45,164 @@
   --tw-ring-color: rgba(255, 255, 255, 0.5);
 }
 
-/* shadcn semantic theme tokens. The root .dark class selects the dark palette
-   and the Tailwind dark variant used by the UI components. */
+/* ==========================================================================
+   Theme tokens
+   1. Semantic tiers（主题相关）：surface / line / ink / control
+   2. shadcn component tokens（映射到语义层，组件只消费这一层）
+   3. Component-scoped tokens（画布 / 时间线 / 选区等组件专用，固定不随主题）
+   规则：新增组件优先使用 shadcn token（bg-card / bg-popover / border-border /
+   text-muted-foreground 等）；语义层用于派生与需要明确档位的新样式。
+   ========================================================================== */
+
+/* 1. Semantic tiers — light */
 :root {
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --node-surface-start: var(--card);
-  --node-surface-end: var(--muted);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --placeholder: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --destructive-foreground: oklch(0.985 0 0);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  /* 控件底色：与边框 --input 解耦；亮色维持无底色外观 */
-  --control-surface: transparent;
-  --control-surface-hover: transparent;
-  /* 表面无关 hover 叠加：亮色黑 5%，暗色白 8%；ghost 按钮 hover / aria-expanded 使用 */
-  --hover-overlay: oklch(0 0 0 / 5%);
-  /* Switch 未选中轨道 / 滚动条滑块：独立中性色，不再复用边框 token */
-  --control-track: oklch(0.922 0 0);
-  --scrollbar-thumb: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
-  --background: oklch(1 0 0);
-  /* 抽屉底色：保持 shadcn 默认（不随卡片 / 浮层 token 调整） */
-  --sheet: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
+  /* surfaces：base 页面 < raised 卡片 < overlay 浮层 */
+  --surface-base: oklch(1 0 0);
+  --surface-raised: oklch(1 0 0);
+  --surface-overlay: oklch(1 0 0);
+  --surface-sheet: oklch(1 0 0);
+  --surface-secondary: oklch(0.97 0 0);
+  --surface-muted: oklch(0.97 0 0);
+  --surface-accent: oklch(0.97 0 0);
+  /* 控件底色：与边框解耦；亮色维持无底色外观 */
+  --surface-control: transparent;
+  --surface-control-hover: transparent;
+  /* 表面无关 hover 叠加：亮色黑 5%，暗色白 8% */
+  --surface-hover-overlay: oklch(0 0 0 / 5%);
+  /* borders：default 常规分隔 / subtle 输入与弱边界 */
+  --line-default: oklch(0.922 0 0);
+  --line-subtle: oklch(0.922 0 0);
+  /* ink：primary 正文 / secondary 次级 / placeholder 占位 / inverse 主色上的文字 */
+  --ink-primary: oklch(0.145 0 0);
+  --ink-secondary: oklch(0.556 0 0);
+  --ink-placeholder: oklch(0.556 0 0);
+  --ink-inverse: oklch(0.985 0 0);
+  --primary-fill: oklch(0.205 0 0);
+  --destructive-fill: oklch(0.577 0.245 27.325);
+  --success: #059669;
+  --success-foreground: #ffffff;
+  --warning: #d97706;
+  --warning-foreground: #ffffff;
+  --info: #0284c7;
+  --info-foreground: #ffffff;
+  --category-violet: #7c3aed;
+  --control-track-color: oklch(0.922 0 0);
+  --scrollbar-thumb-color: oklch(0.922 0 0);
+  --focus-ring: oklch(0.708 0 0);
   /* 画布底色与点阵：对齐即梦 --dreamina-color-canvas-bg / canvas-dot-grid */
   --canvas-bg: #f5f5f5;
   --canvas-dot-color: rgb(115 115 115 / 45%);
   /* 组节点表面：对齐即梦 --dreamina-color-canvas-node-background-default（不透明） */
   --canvas-group-bg: #ededed;
+  --node-surface-start: var(--surface-raised);
+  --node-surface-end: var(--surface-muted);
 }
 
+/* 1. Semantic tiers — dark */
 .dark {
-  /* 页面底色：略亮于原近黑底色，减轻整体过黑；画布专用 --canvas-bg 保持 #0d0d0d */
-  --background: #121212;
-  /* 抽屉底色：保持 shadcn 默认暗色（约 #171717），独立于卡片 #1a1a1a / 浮层 #262626 */
-  --sheet: oklch(0.205 0 0);
-  --foreground: oklch(0.985 0 0);
+  /* surfaces */
+  --surface-base: #121212;
+  --surface-sheet: oklch(0.205 0 0);
+  --surface-raised: #1a1a1a;
+  --surface-overlay: #262626;
+  --surface-secondary: #1a1a1a;
+  --surface-muted: #2f2f2f;
+  --surface-accent: #353535;
+  /* 控件底色：暗色恢复 shadcn 输入框等效底色（15% × 30% = 4.5% 白），hover 为 7.5% 白 */
+  --surface-control: oklch(1 0 0 / 4.5%);
+  --surface-control-hover: oklch(1 0 0 / 7.5%);
+  --surface-hover-overlay: oklch(1 0 0 / 8%);
+  /* borders */
+  --line-default: oklch(1 0 0 / 10%);
+  --line-subtle: oklch(1 0 0 / 8%);
+  /* ink */
+  --ink-primary: oklch(0.985 0 0);
+  --ink-secondary: oklch(0.708 0 0);
+  --ink-placeholder: oklch(1 0 0 / 35%);
+  --ink-inverse: #1a1a1a;
+  --primary-fill: #fafafa;
+  --destructive-fill: oklch(0.704 0.191 22.216);
+  --success: #34d399;
+  --success-foreground: #052e16;
+  --warning: #fbbf24;
+  --warning-foreground: #451a03;
+  --info: #38bdf8;
+  --info-foreground: #082f49;
+  --category-violet: #c4b5fd;
+  --control-track-color: oklch(1 0 0 / 6.4%);
+  --scrollbar-thumb-color: oklch(1 0 0 / 8%);
+  --focus-ring: oklch(0.556 0 0);
   /* 画布底色与点阵：对齐即梦 canvas-bg #0d0d0d / 白 20% 点阵 */
   --canvas-bg: #0d0d0d;
   --canvas-dot-color: rgb(255 255 255 / 20%);
   /* 组节点表面：对齐即梦 canvas-node-background-default（深色 #161616，不透明） */
   --canvas-group-bg: #161616;
-  /* 卡片表面：对齐即梦基础卡片 / 胶囊 #1a1a1a（侧栏保持 #171717） */
-  --card: #1a1a1a;
-  --card-foreground: oklch(0.985 0 0);
   --node-surface-start: #222222;
   --node-surface-end: #141414;
-  /* 浮层底色：略高于页面 / 卡片一档，对齐即梦账号菜单面板 #262626 */
-  --popover: #262626;
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: #fafafa;
-  --primary-foreground: #1a1a1a;
-  --secondary: #1a1a1a;
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: #2f2f2f;
-  --muted-foreground: oklch(0.708 0 0);
-  --placeholder: oklch(1 0 0 / 35%);
   /* 生成提示词面板：对齐即梦 #1a1a1a/.72→#2a2a2a/.72 叠在 #121212 上的视觉效果 */
   --composer-surface: linear-gradient(180deg, #181818 0%, #232323 106.67%);
   --composer-ring: inset 0 0 0 1px rgb(255 255 255 / 8%);
-  --accent: #353535;
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --destructive-foreground: oklch(0.985 0 0);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 8%);
-  /* 控件底色：独立于边框，暗色恢复 shadcn 输入框等效底色（15% × 30% = 4.5% 白），hover 为 7.5% 白（15% × 50%） */
-  --control-surface: oklch(1 0 0 / 4.5%);
-  --control-surface-hover: oklch(1 0 0 / 7.5%);
-  /* 表面无关 hover 叠加：白 8% 叠在 --popover #262626 上约 #373737，与即梦次级按钮叠加思路一致 */
-  --hover-overlay: oklch(1 0 0 / 8%);
-  /* 原 bg-input/80（8% × 80%）与滚动条原 --input 8% 的等效值，保持既有明暗外观 */
-  --control-track: oklch(1 0 0 / 6.4%);
-  --scrollbar-thumb: oklch(1 0 0 / 8%);
-  --ring: oklch(0.556 0 0);
+}
+
+/* 2. shadcn component tokens — 统一映射到语义层（同一组名字在明暗主题生效） */
+:root, .dark {
+  --background: var(--surface-base);
+  --foreground: var(--ink-primary);
+  --card: var(--surface-raised);
+  --card-foreground: var(--ink-primary);
+  --popover: var(--surface-overlay);
+  --popover-foreground: var(--ink-primary);
+  --primary: var(--primary-fill);
+  --primary-foreground: var(--ink-inverse);
+  --secondary: var(--surface-secondary);
+  --secondary-foreground: var(--ink-primary);
+  --muted: var(--surface-muted);
+  --muted-foreground: var(--ink-secondary);
+  --placeholder: var(--ink-placeholder);
+  --accent: var(--surface-accent);
+  --accent-foreground: var(--ink-primary);
+  --destructive: var(--destructive-fill);
+  --destructive-foreground: var(--ink-inverse);
+  --border: var(--line-default);
+  --input: var(--line-subtle);
+  --control-surface: var(--surface-control);
+  --control-surface-hover: var(--surface-control-hover);
+  --hover-overlay: var(--surface-hover-overlay);
+  --control-track: var(--control-track-color);
+  --scrollbar-thumb: var(--scrollbar-thumb-color);
+  --ring: var(--focus-ring);
+  --sheet: var(--surface-sheet);
+  --radius: 0.625rem;
   --chart-1: oklch(0.87 0 0);
   --chart-2: oklch(0.556 0 0);
   --chart-3: oklch(0.439 0 0);
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: #2a2a2a;
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
 }
 
+/* sidebar 为独立表面体系（浅色更亮 / 深色保持 #171717），单独声明 */
+:root {
+  --sidebar: oklch(0.985 0 0);
+  --sidebar-foreground: var(--ink-primary);
+  --sidebar-primary: var(--primary-fill);
+  --sidebar-primary-foreground: var(--ink-inverse);
+  --sidebar-accent: var(--surface-secondary);
+  --sidebar-accent-foreground: var(--ink-primary);
+  --sidebar-border: var(--line-default);
+  --sidebar-ring: var(--focus-ring);
+}
+.dark {
+  --sidebar: oklch(0.205 0 0);
+  --sidebar-foreground: var(--ink-primary);
+  --sidebar-primary: oklch(0.488 0.243 264.376);
+  --sidebar-primary-foreground: var(--ink-inverse);
+  --sidebar-accent: #2a2a2a;
+  --sidebar-accent-foreground: var(--ink-primary);
+  --sidebar-border: var(--line-default);
+  --sidebar-ring: var(--focus-ring);
+}
+
+/* 3. Component-scoped tokens — 画布 / 时间线 / 选区等领域视觉，固定不随主题 */
 :root, .dark {
   /* 全局 UI 字体栈：系统字体（Windows 上拉丁 Segoe UI / 中文 Microsoft YaHei，
      均为微软针对小字号 ClearType 渲染调校过的字体）。
@@ -167,6 +210,7 @@
      注：MiSans 自托管方案实测小字号发虚（网络字体无小字号 hinting），已移除。 */
   --font-ui: ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
   --brand-lime: #c7f43d;
+  --stage-bg: #171717;
   /* 时间线强调色：关键帧选中标记与预览吸附参考线；固定青色，不随明暗主题变化 */
   --timeline-accent: #00c1cd;
   /* 时间线音频轨片段：固定紫色底与波形色，不随明暗主题变化（OpenCut 对齐） */
@@ -200,6 +244,21 @@
 
 /* Tailwind v4 names used by shadcn-style components. */
 @theme inline {
+  --color-surface-base: var(--surface-base);
+  --color-surface-raised: var(--surface-raised);
+  --color-surface-overlay: var(--surface-overlay);
+  --color-surface-sheet: var(--surface-sheet);
+  --color-surface-secondary: var(--surface-secondary);
+  --color-surface-muted: var(--surface-muted);
+  --color-surface-accent: var(--surface-accent);
+  --color-surface-control: var(--surface-control);
+  --color-surface-control-hover: var(--surface-control-hover);
+  --color-surface-hover-overlay: var(--surface-hover-overlay);
+  --color-line: var(--line-default);
+  --color-line-subtle: var(--line-subtle);
+  --color-ink: var(--ink-primary);
+  --color-ink-secondary: var(--ink-secondary);
+  --color-ink-placeholder: var(--ink-placeholder);
   --color-background: var(--background);
   --color-sheet: var(--sheet);
   --color-foreground: var(--foreground);
@@ -217,6 +276,15 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
+  --color-category-violet: var(--category-violet);
+  --color-stage: var(--stage-bg);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-control-surface: var(--control-surface);
@@ -750,6 +818,23 @@ body { font-size: 14px; background: var(--background); color: var(--foreground);
 ::-webkit-scrollbar-track { background: var(--card); }
 ::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: 3px; }
 
+/* shadcn 官方组件（MessageScroller / CodeBlock / Attachment）使用的滚动条工具类：
+   官方 tailwind.css 只提供滚动淡出，不提供 scrollbar-thin，需按项目主题补齐。 */
+@utility scrollbar-thin {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+  &::-webkit-scrollbar { width: 6px; height: 6px; }
+  &::-webkit-scrollbar-track { background: transparent; }
+  &::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: 3px; }
+}
+@utility scrollbar-none {
+  scrollbar-width: none;
+  &::-webkit-scrollbar { display: none; }
+}
+@utility scrollbar-gutter-stable {
+  scrollbar-gutter: stable;
+}
+
 /* 业务滚动区域统一使用主题滚动条；变体只表达明确的密度和显隐需求。 */
 .scrollbar-ui {
   scrollbar-width: thin;
@@ -801,7 +886,7 @@ body { font-size: 14px; background: var(--background); color: var(--foreground);
   display: none;
 }
 
-/* 统一青柠流光描边：生成浮层 / 连接目标 / Agent 入口共用（LimeRing）。
+/* 统一青柠流光描边：生成浮层 / 连接目标共用（LimeRing）。
    外层只做静态裁切（padding 1.5px + mask 挖空中间），内层是一块足够大的
    conic-gradient，动画只旋转内层 transform——可交给合成器，长任务期间不冻结，
    也不再每帧触发主线程样式重算/重绘。
@@ -850,19 +935,6 @@ body { font-size: 14px; background: var(--background); color: var(--foreground);
   z-index: 30;
 }
 
-/* Agent 入口：描边在内容之下，按钮自身边框透明 */
-.agent-flow-button {
-  position: relative;
-  isolation: isolate;
-  border-color: transparent;
-}
-.agent-flow-button > .lime-ring {
-  z-index: 0;
-}
-.agent-flow-button > :not(.lime-ring) {
-  position: relative;
-  z-index: 1;
-}
 @media (prefers-reduced-motion: reduce) {
   .lime-ring__spin {
     animation: none;

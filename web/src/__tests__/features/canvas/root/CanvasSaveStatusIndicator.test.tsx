@@ -162,7 +162,7 @@ describe("CanvasSaveStatusIndicator", () => {
 
     act(() => mocks.set("offline"));
     expect(status()).toHaveTextContent("canvas.save.offline");
-    expect(screen.getByTestId("canvas-save-status-dot")).toHaveClass("bg-amber-400");
+    expect(screen.getByTestId("canvas-save-status-dot")).toHaveClass("bg-warning");
     expect(screen.getByRole("status")).toBe(liveRegion);
     expect(screen.getByRole("status")).toHaveTextContent("canvas.save.offline");
 

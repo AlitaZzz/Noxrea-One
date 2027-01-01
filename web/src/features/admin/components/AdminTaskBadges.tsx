@@ -12,10 +12,10 @@ import {
 import { cn } from "@/lib/utils";
 
 const TASK_STATUS_CLASS: Record<TaskStatus, string> = {
-  completed: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-400",
+  completed: "bg-success/12 text-success ",
   failed: "bg-destructive/10 text-destructive",
-  processing: "bg-blue-500/12 text-blue-700 dark:bg-blue-400/15 dark:text-blue-300",
-  pending: "bg-amber-500/15 text-amber-700 dark:text-amber-400",
+  processing: "bg-info/12 text-info  ",
+  pending: "bg-warning/15 text-warning ",
   cancelled: "bg-muted text-muted-foreground",
 };
 

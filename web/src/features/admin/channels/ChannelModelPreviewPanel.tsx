@@ -59,7 +59,7 @@ export function ChannelModelPreviewPanel({ preview }: { preview: ChannelModelPre
           </ul>
         </AdminAlert>
       ) : (
-        <div className="flex items-start gap-1.5 text-xs text-emerald-700 dark:text-emerald-300">
+        <div className="flex items-start gap-1.5 text-xs text-success ">
           <CheckOutlined className="mt-0.5 size-3.5 shrink-0" />
           <span>
             {preview.videoMode

@@ -544,18 +544,18 @@ export function AdminPromptTemplatesPage() {
                       ? {
                           Icon: PictureOutlined,
                           className:
-                            "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300",
+                            "border-info/30 bg-info/10 text-info ",
                         }
                       : template.outputType === "video"
                         ? {
                             Icon: VideoCameraOutlined,
                             className:
-                              "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+                              "border-success/30 bg-success/10 text-success ",
                           }
                         : {
                             Icon: Type,
                             className:
-                              "border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300",
+                              "border-category-violet/30 bg-category-violet/10 text-category-violet",
                           };
                   const OutputIcon = outputVisual.Icon;
                   return (

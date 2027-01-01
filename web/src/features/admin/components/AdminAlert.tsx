@@ -40,7 +40,7 @@ export function AdminAlert({
       role="alert"
       className={cn(
         "mb-4 flex flex-wrap items-start justify-between gap-3 rounded-lg border px-3.5 py-2.5 text-xs",
-        warning ? "border-amber-500/35 bg-amber-500/8" : "border-destructive/30 bg-destructive/5",
+        warning ? "border-warning/35 bg-warning/8" : "border-destructive/30 bg-destructive/5",
         className,
       )}
     >
@@ -48,7 +48,7 @@ export function AdminAlert({
         <Icon
           className={cn(
             "mt-0.5 size-4 shrink-0",
-            warning ? "text-amber-600 dark:text-amber-400" : "text-destructive",
+            warning ? "text-warning " : "text-destructive",
           )}
         />
         <div className="min-w-0">

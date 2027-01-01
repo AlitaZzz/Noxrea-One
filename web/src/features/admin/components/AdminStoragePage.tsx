@@ -50,8 +50,8 @@ const STORAGE_QUERY_KEY = ["admin", "storage"] as const;
 
 const RENDITION_STATUS_COLOR: Record<AdminRenditionStatus, string> = {
   pending: "bg-muted-foreground/30",
-  running: "bg-sky-500",
-  ready: "bg-emerald-500",
+  running: "bg-info",
+  ready: "bg-success",
   failed: "bg-destructive",
 };
 
@@ -428,9 +428,9 @@ function PolicyCard({ data }: { data: AdminStorageResponse }) {
         {mismatch ? (
           <div
             role="status"
-            className="mb-4 flex items-start gap-2 rounded-lg border border-amber-500/35 bg-amber-500/8 px-3.5 py-2.5 text-xs leading-relaxed"
+            className="mb-4 flex items-start gap-2 rounded-lg border border-warning/35 bg-warning/8 px-3.5 py-2.5 text-xs leading-relaxed"
           >
-            <WarningOutlined className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <WarningOutlined className="mt-0.5 size-4 shrink-0 text-warning " />
             <span>
               {t("admin.storage.policy.restartNotice", {
                 configured: backendLabel(policy.backend, t),
@@ -573,8 +573,8 @@ function StorageBody({ data }: { data: AdminStorageResponse }) {
           }
           iconClassName={
             policy.gcDryRun
-              ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
-              : "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400"
+              ? "bg-warning/15 text-warning "
+              : "bg-success/12 text-success "
           }
           value={t(
             policy.gcDryRun ? "admin.storage.kpi.gcDryRun" : "admin.storage.kpi.gcNormal",

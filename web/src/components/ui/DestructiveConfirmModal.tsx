@@ -68,7 +68,7 @@ function DestructiveConfirmModal({
         <AlertDialogHeader>
           <AlertDialogMedia
             aria-hidden="true"
-            className="bg-destructive/10 text-destructive dark:bg-destructive/20 dark:text-destructive"
+            className="bg-destructive/10 text-destructive  "
           >
             <DeleteOutlined />
           </AlertDialogMedia>

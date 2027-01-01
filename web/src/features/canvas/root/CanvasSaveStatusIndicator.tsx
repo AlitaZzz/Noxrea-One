@@ -46,9 +46,9 @@ function dotClassName(phase: CanvasSavePhase): string | null {
       return "bg-destructive";
     case "offline":
     case "unsaved":
-      return "bg-amber-400";
+      return "bg-warning";
     case "saving":
-      return "bg-amber-400 motion-safe:animate-pulse";
+      return "bg-warning motion-safe:animate-pulse";
     default:
       return null;
   }

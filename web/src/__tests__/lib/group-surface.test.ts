@@ -25,10 +25,11 @@ const globalsCss = readFileSync(
   "utf8",
 );
 
+/** 收集同一选择器的全部声明块（globals.css 按语义层 / 映射层 / 组件层拆成多个同名块）。 */
 function cssBlock(selector: string): string {
-  const match = globalsCss.match(new RegExp(`${selector}\\s*\\{([\\s\\S]*?)\\}`));
-  expect(match).not.toBeNull();
-  return match?.[1] ?? "";
+  const matches = [...globalsCss.matchAll(new RegExp(`${selector}\\s*\\{([\\s\\S]*?)\\}`, "g"))];
+  expect(matches.length).toBeGreaterThan(0);
+  return matches.map((match) => match[1]).join("\n");
 }
 
 /** 从行首精确匹配规则，避免前缀选择器（如拖线态）被当成普通规则命中。 */

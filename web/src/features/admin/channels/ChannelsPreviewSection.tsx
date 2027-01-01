@@ -502,7 +502,7 @@ export function ChannelsPreviewSection({ snapshot }: { snapshot: ChannelsSnapsho
                   <div className="flex flex-wrap items-center gap-1.5">
                     <CapabilityBadge capability={model.capability} />
                     {option ? (
-                      <Badge className="gap-1 border border-sky-500/30 bg-sky-500/10 font-normal text-sky-700 dark:text-sky-300">
+                      <Badge className="gap-1 border border-info/30 bg-info/10 font-normal text-info ">
                         <CheckOutlined className="size-3" />
                         {manual
                           ? t("admin.channels.preview.manualOption")
@@ -689,7 +689,7 @@ export function ChannelsPreviewSection({ snapshot }: { snapshot: ChannelsSnapsho
                         </ul>
                       </AdminAlert>
                     ) : (
-                      <div className="flex items-center gap-1.5 text-[11px] text-emerald-700 dark:text-emerald-300">
+                      <div className="flex items-center gap-1.5 text-[11px] text-success ">
                         <CheckOutlined className="size-3.5 shrink-0" />
                         <span>{t("admin.channels.preview.checkPassed")}</span>
                       </div>

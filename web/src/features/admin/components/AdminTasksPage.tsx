@@ -588,7 +588,7 @@ export function AdminTasksPage() {
                         </td>
                         <td className="px-4 py-2.5 text-[13px] tabular-nums">
                           {task.retryCount > 0 ? (
-                            <span className="font-medium text-amber-600 dark:text-amber-400">
+                            <span className="font-medium text-warning ">
                               {formatCount(task.retryCount)}
                             </span>
                           ) : (

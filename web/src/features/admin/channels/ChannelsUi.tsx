@@ -29,9 +29,9 @@ import {
 } from "./channels-meta";
 
 const CAPABILITY_CLASS: Record<ChannelCapability, string> = {
-  image: "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300",
-  video: "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
-  text: "border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300",
+  image: "border-info/30 bg-info/10 text-info ",
+  video: "border-success/30 bg-success/10 text-success ",
+  text: "border-category-violet/30 bg-category-violet/10 text-category-violet",
 };
 
 export function CapabilityBadge({
@@ -127,12 +127,12 @@ export function EntityStatusBadge({
       className={cn(
         "gap-1 border-transparent px-1.5 font-normal",
         enabled
-          ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+          ? "bg-success/10 text-success "
           : "bg-muted text-muted-foreground",
         className,
       )}
     >
-      <span className={cn("size-1.5 rounded-full", enabled ? "bg-emerald-500" : "bg-muted-foreground/60")} />
+      <span className={cn("size-1.5 rounded-full", enabled ? "bg-success" : "bg-muted-foreground/60")} />
       {label}
     </Badge>
   );
@@ -152,7 +152,7 @@ export function CoverageBadge({
       <Badge
         variant="outline"
         className={cn(
-          "gap-0.5 border-emerald-500/30 bg-emerald-500/10 px-1.5 font-normal text-emerald-700 dark:text-emerald-300",
+          "gap-0.5 border-success/30 bg-success/10 px-1.5 font-normal text-success ",
           className,
         )}
       >
@@ -170,7 +170,7 @@ export function CoverageBadge({
         <Badge
           variant="outline"
           className={cn(
-            "cursor-default gap-0.5 border-amber-500/35 bg-amber-500/10 px-1.5 font-normal text-amber-700 dark:text-amber-300",
+            "cursor-default gap-0.5 border-warning/35 bg-warning/10 px-1.5 font-normal text-warning ",
             className,
           )}
         >

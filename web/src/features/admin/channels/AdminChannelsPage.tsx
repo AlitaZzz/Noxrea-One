@@ -585,7 +585,7 @@ export function AdminChannelsPage() {
     const options = optionsOfModel(model);
     if (!options.length) {
       return (
-        <Badge className="border border-amber-500/35 bg-amber-500/10 px-1.5 font-normal text-amber-700 dark:text-amber-300">
+        <Badge className="border border-warning/35 bg-warning/10 px-1.5 font-normal text-warning ">
           <WarningOutlined className="size-3" />
           {t("admin.channels.publicModels.routeNotConfigured")}
         </Badge>
@@ -818,7 +818,7 @@ export function AdminChannelsPage() {
                           </div>
                         </>
                       ) : (
-                        <Badge className="border border-amber-500/35 bg-amber-500/10 px-1.5 font-normal text-amber-700 dark:text-amber-300">
+                        <Badge className="border border-warning/35 bg-warning/10 px-1.5 font-normal text-warning ">
                           <WarningOutlined className="size-3" />
                           {t("admin.channels.channels.credentialMissing")}
                         </Badge>

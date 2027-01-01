@@ -285,7 +285,7 @@ function SettingRow({ item, draft, invalid, disabled, onChange }: SettingRowProp
         <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
           <span
             className={
-              item.apply === "restart" ? "font-medium text-amber-600 dark:text-amber-400" : undefined
+              item.apply === "restart" ? "font-medium text-warning " : undefined
             }
           >
             {t(item.apply === "restart" ? "admin.settings.applyRestart" : "admin.settings.applyHot")}
@@ -680,7 +680,7 @@ export function AdminSettingsPage() {
                       saveLocked
                         ? "text-destructive"
                         : hasRestartDirty
-                          ? "text-amber-600 dark:text-amber-400"
+                          ? "text-warning "
                           : "text-muted-foreground",
                     )}
                   >

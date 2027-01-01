@@ -24,11 +24,11 @@ import {
 } from "./inspiration-meta";
 
 const KIND_CLASS: Record<InspirationSourceKind, string> = {
-  seedance_cases: "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300",
-  json_feed: "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300",
-  rss_atom: "border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300",
-  haohaoxue_prompts: "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
-  youmind_readmes: "border-teal-500/30 bg-teal-500/10 text-teal-700 dark:text-teal-300",
+  seedance_cases: "border-destructive/30 bg-destructive/10 text-destructive ",
+  json_feed: "border-info/30 bg-info/10 text-info ",
+  rss_atom: "border-category-violet/30 bg-category-violet/10 text-category-violet",
+  haohaoxue_prompts: "border-warning/30 bg-warning/10 text-warning ",
+  youmind_readmes: "border-info/30 bg-info/10 text-info ",
 };
 
 export function KindBadge({
@@ -63,7 +63,7 @@ export function SourceEnabledBadge({
       className={cn(
         "gap-1 border-transparent px-1.5 font-normal",
         enabled
-          ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+          ? "bg-success/10 text-success "
           : "bg-muted text-muted-foreground",
         className,
       )}
@@ -71,7 +71,7 @@ export function SourceEnabledBadge({
       <span
         className={cn(
           "size-1.5 rounded-full",
-          enabled ? "bg-emerald-500" : "bg-muted-foreground/60",
+          enabled ? "bg-success" : "bg-muted-foreground/60",
         )}
       />
       {enabled ? t("admin.inspirations.sources.enabled") : t("admin.inspirations.sources.disabled")}
@@ -81,10 +81,10 @@ export function SourceEnabledBadge({
 
 const RUN_STATUS_CLASS: Record<InspirationRunStatus, string> = {
   queued: "border-border bg-muted/60 text-muted-foreground",
-  running: "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300",
-  success: "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+  running: "border-info/30 bg-info/10 text-info ",
+  success: "border-success/30 bg-success/10 text-success ",
   failed: "border-destructive/30 bg-destructive/10 text-destructive",
-  skipped: "border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+  skipped: "border-warning/35 bg-warning/10 text-warning ",
 };
 
 export function RunStatusBadge({
@@ -104,13 +104,13 @@ export function RunStatusBadge({
         className={cn(
           "size-1.5 rounded-full",
           status === "running"
-            ? "animate-pulse bg-sky-500"
+            ? "animate-pulse bg-info"
             : status === "success"
-              ? "bg-emerald-500"
+              ? "bg-success"
               : status === "failed"
                 ? "bg-destructive"
                 : status === "skipped"
-                  ? "bg-amber-500"
+                  ? "bg-warning"
                   : "bg-muted-foreground/60",
         )}
       />
@@ -121,8 +121,8 @@ export function RunStatusBadge({
 
 const COVER_STATUS_CLASS: Record<InspirationCoverStatus, string> = {
   none: "border-border bg-muted/60 text-muted-foreground",
-  pending: "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300",
-  ready: "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+  pending: "border-info/30 bg-info/10 text-info ",
+  ready: "border-success/30 bg-success/10 text-success ",
   failed: "border-destructive/30 bg-destructive/10 text-destructive",
 };
 
@@ -145,9 +145,9 @@ export function CoverStatusBadge({
 }
 
 const MODE_CLASS: Record<InspirationMode, string> = {
-  image: "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300",
-  video: "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
-  text: "border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300",
+  image: "border-info/30 bg-info/10 text-info ",
+  video: "border-success/30 bg-success/10 text-success ",
+  text: "border-category-violet/30 bg-category-violet/10 text-category-violet",
 };
 
 export function ModeIcon({ mode, className }: { mode: InspirationMode; className?: string }) {

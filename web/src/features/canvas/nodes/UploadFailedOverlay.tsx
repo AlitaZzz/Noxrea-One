@@ -30,7 +30,7 @@ export default function UploadFailedOverlay({ nodeId, error, previewUrl }: Props
   if (retrying) {
     return (
       <div className="absolute inset-0 flex items-center justify-center bg-black/45">
-        <div className="w-7 h-7 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
+        <div className="w-7 h-7 border-2 border-info border-t-transparent rounded-full animate-spin" />
       </div>
     );
   }

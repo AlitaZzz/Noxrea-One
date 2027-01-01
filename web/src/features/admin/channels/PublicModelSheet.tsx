@@ -319,7 +319,7 @@ function RoutePreviewBlock({
                         })}
                       </span>
                       {option.key === defaultKey ? (
-                        <Badge className="border border-sky-500/30 bg-sky-500/10 font-normal text-sky-700 dark:text-sky-300">
+                        <Badge className="border border-info/30 bg-info/10 font-normal text-info ">
                           {t("admin.channels.publicModelSheet.defaultBadge")}
                         </Badge>
                       ) : null}
@@ -328,7 +328,7 @@ function RoutePreviewBlock({
                           {t("admin.channels.publicModelSheet.optionDisabledBadge")}
                         </Badge>
                       ) : !tiers.length ? (
-                        <Badge className="border border-amber-500/35 bg-amber-500/10 font-normal text-amber-700 dark:text-amber-300">
+                        <Badge className="border border-warning/35 bg-warning/10 font-normal text-warning ">
                           {t("admin.channels.publicModelSheet.noEffectiveRoutes")}
                         </Badge>
                       ) : null}
@@ -570,7 +570,7 @@ function OptionCard({
               />
             </div>
             {isDefault ? (
-              <Badge className="border border-sky-500/30 bg-sky-500/10 font-normal text-sky-700 dark:text-sky-300">
+              <Badge className="border border-info/30 bg-info/10 font-normal text-info ">
                 {t("admin.channels.publicModelSheet.defaultBadge")}
               </Badge>
             ) : null}
@@ -748,11 +748,11 @@ function OptionCard({
                             {t("admin.channels.publicModelSheet.routeDisabled")}
                           </Badge>
                         ) : active ? (
-                          <Badge className="border border-emerald-500/30 bg-emerald-500/10 font-normal text-emerald-700 dark:text-emerald-300">
+                          <Badge className="border border-success/30 bg-success/10 font-normal text-success ">
                             {t("admin.channels.publicModelSheet.routeActive")}
                           </Badge>
                         ) : (
-                          <Badge className="border border-amber-500/35 bg-amber-500/10 font-normal text-amber-700 dark:text-amber-300">
+                          <Badge className="border border-warning/35 bg-warning/10 font-normal text-warning ">
                             {option.enabled
                               ? t("admin.channels.publicModelSheet.routeUpstreamDown")
                               : t("admin.channels.publicModelSheet.routeOptionDisabled")}

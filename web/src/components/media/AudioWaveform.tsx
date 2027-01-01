@@ -250,7 +250,7 @@ export default function AudioWaveform({
             )}
           </div>
           {failed && (
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-xs text-red-400">
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-xs text-destructive">
               <span>{t("clip.unavailable")}</span>
               {accessFailed && (
                 <Button

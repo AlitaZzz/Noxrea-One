@@ -3483,7 +3483,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                 role="region"
                 aria-label={t("timeline.preview.stage")}
                 tabIndex={0}
-                className="relative min-h-0 flex-1 touch-none overflow-hidden bg-neutral-900 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                className="relative min-h-0 flex-1 touch-none overflow-hidden bg-stage outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
                 onPointerDown={onPreviewPointerDown}
                 onPointerMove={onPreviewPointerMove}
                 onPointerUp={onPreviewPointerUp}
@@ -3569,7 +3569,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                   </div>
                 )}
                 {playbackBlocked && !exporting && (
-                  <div className="absolute inset-x-3 bottom-3 z-20 flex items-center justify-between gap-3 rounded-md bg-amber-600/95 px-3 py-2 text-xs text-white">
+                  <div className="absolute inset-x-3 bottom-3 z-20 flex items-center justify-between gap-3 rounded-md bg-warning/95 px-3 py-2 text-xs text-white">
                     <span>
                       {playbackBlocked === "audio-unavailable"
                         ? t("timeline.preview.blockedAudio")

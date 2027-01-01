@@ -194,7 +194,7 @@ export function AdminFeaturePromptSheet({ feature, onClose, onSaved }: Props) {
                         className={cn(
                           "inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] transition-colors focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none",
                           present
-                            ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-300"
+                            ? "border-success/40 bg-success/10 text-success hover:bg-success/15 "
                             : "border-destructive/40 bg-destructive/5 text-destructive hover:bg-destructive/10",
                         )}
                       >
@@ -264,7 +264,7 @@ export function AdminFeaturePromptSheet({ feature, onClose, onSaved }: Props) {
                     ))}
                   </AdminAlert>
                 ) : (
-                  <div className="flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
+                  <div className="flex items-center gap-1.5 rounded-lg border border-success/30 bg-success/5 px-3 py-2 text-xs text-success ">
                     <CheckOutlined className="size-3.5 shrink-0" />
                     <span>
                       {t("admin.promptTemplates.featureEditor.valid", {

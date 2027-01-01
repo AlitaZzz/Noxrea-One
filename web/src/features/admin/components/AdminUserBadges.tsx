@@ -35,13 +35,13 @@ export function AdminUserStatusBadge({ active }: { active: boolean }) {
       className={cn(
         "inline-flex items-center gap-1 rounded-md px-1.5 text-[10px] leading-4 font-medium whitespace-nowrap",
         active
-          ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-400"
+          ? "bg-success/12 text-success "
           : "bg-destructive/10 text-destructive",
       )}
     >
       <span
         aria-hidden="true"
-        className={cn("size-1.5 rounded-full", active ? "bg-emerald-500" : "bg-destructive")}
+        className={cn("size-1.5 rounded-full", active ? "bg-success" : "bg-destructive")}
       />
       {t(active ? "admin.users.status.active" : "admin.users.status.disabled")}
     </span>

@@ -446,8 +446,8 @@ export function CatalogPickerSheet({
                       className={cn(
                         "flex items-center gap-2.5 px-3 py-2.5 transition-colors",
                         locked ? "opacity-75" : "hover:bg-muted/30",
-                        pendingRemove && "bg-amber-500/5",
-                        !isExisting && checked && "bg-sky-500/5",
+                        pendingRemove && "bg-warning/5",
+                        !isExisting && checked && "bg-info/5",
                       )}
                     >
                       <Checkbox
@@ -478,7 +478,7 @@ export function CatalogPickerSheet({
                       </label>
                       {isExisting ? (
                         pendingRemove ? (
-                          <Badge className="border border-amber-500/35 bg-amber-500/10 font-normal text-amber-700 dark:text-amber-300">
+                          <Badge className="border border-warning/35 bg-warning/10 font-normal text-warning ">
                             {t("admin.channels.catalogPicker.statePendingRemove")}
                           </Badge>
                         ) : (
@@ -488,7 +488,7 @@ export function CatalogPickerSheet({
                           </Badge>
                         )
                       ) : checked ? (
-                        <Badge className="border border-sky-500/30 bg-sky-500/10 font-normal text-sky-700 dark:text-sky-300">
+                        <Badge className="border border-info/30 bg-info/10 font-normal text-info ">
                           {t("admin.channels.catalogPicker.statePendingAdd")}
                         </Badge>
                       ) : (
