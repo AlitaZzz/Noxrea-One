@@ -195,3 +195,9 @@
 - 实现完成并按第 8 节验收通过后，才可由用户将状态改为「已实现」；实现已随 `7f33fac5` 提交并推送，尚未完成验收。
 
 - 2027-01-01 预览复跑（`mtxij9lscl5m0a` 时间线节点 `l-GjnXCs2faP8Pi`）：拖动与 8 次快速定位正常，关闭后 dispose 快照无 `anchor.*` / `prefill.*` / `preview.preRoll.*` / `memory.anchor*` 键；`preview.coarse.request=3` / `present=1`、`frame.path.seek=4` / `iterate=3` / `ring=1` / `current=1`，控制台无新增错误。A/B 上屏 p95、400 片段项目、多视频轨、真实失败源与 500 拦截、Worker 数直接计数及真人拖动手感仍未复测，状态保持「已确认」。
+
+- 2027-01-01 预览复测二（`mtxij9lscl5m0a` 时间线节点 `l-GjnXCs2faP8Pi`）：
+  - 播放 4s：`preview.present.playback=123`、`compositor.render=124`、`frame.request.exact=124`，无异常（未与基线对比）。
+  - 连续步进：按住 ← 合成 60 次 keydown（约 2s），时间从 `00:04:02` 单调降至 `00:02:03`；统计 `engine.step=60`、`preview.request.step=60`、`preview.stepContinue=59`、`frame.path.ring=54`、`frame.path.fill=4`，无停帧到释放。
+  - 粗帧：连续 8 次快速定位（3s/10s/16s/22s/28s/16s/8s/24s）产生 `preview.coarse.request=2` / `present=1` / `dropped=1`；后退拖动（25s→5s）未产生新的 coarse 统计；单次 2s→25s 正向点击本次未观察到 coarse（目标可能跨源）。
+  - 生命周期：编辑器打开期间通过构造器包装直接计数 2 个 Worker，关闭后 2 个均已 `terminate`；dispose 快照无 `anchor.*` / `prefill.*` / `preview.preRoll.*` / `memory.anchor*` 键；`timeline.proxy` 快照 `media.proxy.blob.load=1` / `hit=1` / `bytes=0`（释放后）。页面隐藏、文档替换与尺寸变化未单独走查；A/B 上屏 p95、400 片段、多视频轨、真人拖动手感仍未覆盖，状态保持「已确认」。

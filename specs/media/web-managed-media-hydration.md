@@ -215,3 +215,5 @@
 - 2026-12-19 验收复跑：web 全量测试 99 文件 / 1487 用例通过（单 worker），根项目 typecheck 通过。预览 `/project` 刷新前已预热 `leosa-file-access` / `signed`（当轮计数 406），刷新后无 hydration 错误、无 `/api/files/access` 请求，符合规则 1.4 的「水合后同步命中」；重启预览服务后以浏览器现有会话再次加载 `/project`，仍无 hydration 错误且图片全部成功。尝试删除该 IndexedDB 库被权限策略拦截，未改换其他删除手段，因此「清空 IndexedDB 后刷新」仍未验证；`local` / `stream` 后端路径与 production build 亦未覆盖，状态保持「已确认」。
 
 - 2027-01-01 预览复跑（signed 后端 `/project`）：预热后刷新无 hydration 错误，`performance` 中 `/api/files/access` 请求计数 0，图片 `complete && naturalWidth > 0`；删除 `leosa-file-access` 后重新进入 `/project`，IndexedDB 重建、`/api/files/access` 返回 200 且图片加载成功。`local` / `stream` 后端浏览器路径与 production build 仍未验证，状态保持「已确认」。
+
+- 2027-01-01 预览复测二（signed 后端 `/project`，IndexedDB 预热）：10 张图片全部 `complete && naturalWidth > 0`，`/api/files/access` 请求计数 0，页面骨架元素 0；打开账号入口后仍无新增 `/api/files/access` 请求，纯客户端挂载媒体未出现额外请求或骨架。`local` / `stream` 后端浏览器路径与 production build 仍未验证，状态保持「已确认」。
