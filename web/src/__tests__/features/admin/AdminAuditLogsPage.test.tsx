@@ -223,9 +223,12 @@ describe("AdminAuditLogsPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "日期范围（UTC）" }));
     await waitFor(() => expect(screen.getAllByRole("grid")).toHaveLength(2));
-    fireEvent.click(
-      within(screen.getAllByRole("grid")[0]!).getByText(String(lastDay), { selector: "button" }),
-    );
+    const targetDay = `${year}/${monthIndex + 1}/${lastDay}`;
+    const dayButton = within(screen.getAllByRole("grid")[0]!)
+      .getAllByRole("button")
+      .find((button) => button.getAttribute("data-day") === targetDay);
+    expect(dayButton).toBeDefined();
+    fireEvent.click(dayButton!);
     await waitFor(() => {
       const last = mocks.listAuditLogs.mock.calls.at(-1)?.[0];
       expect(last?.from).toBe(new Date(Date.UTC(year, monthIndex, lastDay)).toISOString());
