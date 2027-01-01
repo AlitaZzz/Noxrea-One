@@ -8,6 +8,7 @@
 
 画布编辑器的交互、布局、渲染、保存、撤销、剪贴板与素材展示。
 
+- [canvas-agent-architecture.md](canvas/canvas-agent-architecture.md)：画布 Agent 能力与工具架构（Canvas Agent Capability Architecture）
 - [canvas-audio-peaks-cache.md](canvas/canvas-audio-peaks-cache.md)：Canvas Audio Peaks Cache
 - [canvas-autosave-history-semantics.md](canvas/canvas-autosave-history-semantics.md)：Canvas Autosave History Semantics（画布自动保存与撤销历史语义）
 - [canvas-batch-connect-drag.md](canvas/canvas-batch-connect-drag.md)：画布批量连线拖拽会话（Batch Connect Drag）
@@ -112,12 +113,14 @@
 - [env-config-layout.md](platform/env-config-layout.md)：Env Config Layout
 - [generation-download-recovery.md](platform/generation-download-recovery.md)：生成任务上游响应留存与下载恢复（Generation Download Recovery）
 - [inspiration-hub.md](platform/inspiration-hub.md)：灵感订阅来源与灵感大厅（Inspiration Hub）
+- [model-input-capabilities.md](platform/model-input-capabilities.md)：文本模型输入能力与文本参数收敛（Model Input Capabilities，已废弃，被 text-model-capabilities.md 取代）
 - [observability-baseline.md](platform/observability-baseline.md)：可观测性基线（Observability Baseline）
 - [pglite-removal.md](platform/pglite-removal.md)：PGlite 本地库模式移除（PGlite Removal）
 - [postgres-dialect-unification.md](platform/postgres-dialect-unification.md)：数据库统一 PostgreSQL 方言与双模式部署
 - [server-crud-service-boundary.md](platform/server-crud-service-boundary.md)：Server CRUD/Service Boundary（服务端 CRUD 与 Service 分层收敛）
 - [system-settings-db.md](platform/system-settings-db.md)：System Settings DB
 - [task-queue-bullmq.md](platform/task-queue-bullmq.md)：任务队列 Redis + BullMQ 化（Task Queue BullMQ Migration）
+- [text-model-capabilities.md](platform/text-model-capabilities.md)：文本模型能力与上下文预算（Text Model Capabilities）
 - [user-id-uuidv7.md](platform/user-id-uuidv7.md)：用户主键 UUIDv7 化（User ID UUIDv7）
 - [user-table-upgrade.md](platform/user-table-upgrade.md)：User Table Upgrade
 
