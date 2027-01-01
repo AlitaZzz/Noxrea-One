@@ -4,11 +4,23 @@
  * 每次尝试固化当次线路配置，使用 openai-chat 协议与线路执行配置；
  * 仅在上游 2xx 流式响应开始前允许冷却切换，开始输出后中断不切换。
  */
-import { cloneData, resolveChannelModelEndpoint } from "@leosa/shared/channels";
+import {
+  buildTextRequestBody,
+  defaultTextCapabilities,
+  estimateTextRequestBodyTokens,
+  resolveChannelModelEndpoint,
+  textCapabilitiesSatisfyInput,
+  textInputBudget,
+  type ResolvedTextAudioRef,
+  type ResolvedTextMedia,
+  type TextAgentMessageInput,
+  type TextMediaCounts,
+  type TextModelCapabilities,
+} from "@leosa/shared/channels";
 import { getWorkerApiTimeout } from "@server/core/http-client";
 import { logEvent } from "@server/core/logger/utils";
-import { agentToolRegistry } from "@server/services/agent/tools/registry";
-import "@server/services/agent/tools/definitions"; // 触发工具注册（副作用）
+import { type AgentToolScope, agentToolRegistry } from "@server/services/agent/tools/registry";
+import "@server/services/agent/tools/definitions/index"; // 触发工具注册（副作用）
 import type { AgentMessage } from "@server/services/agent/context-builder";
 import { resolveSubmitTarget } from "@server/services/platform/catalog";
 import { isCooldownStatus, recordRouteCooldown } from "@server/services/platform/cooldown";
@@ -19,9 +31,11 @@ import {
   validateChannelTarget,
 } from "@server/services/platform/outbound";
 import {
+  extractChatCompletionReasoning,
   extractChatCompletionText,
   extractChatToolCalls,
   extractSseDelta,
+  extractSseReasoning,
   ToolCallAccumulator,
   type ProtocolToolCall,
 } from "@server/services/platform/protocols";
@@ -30,7 +44,12 @@ import {
   buildExecutionSnapshot,
   type ExecutionSnapshot,
 } from "@server/services/platform/snapshot";
-import { resolveRefImages } from "@server/services/resolvers/reference";
+import {
+  resolveRefAudio,
+  resolveRefAudioInput,
+  resolveRefImages,
+  resolveRefVideo,
+} from "@server/services/resolvers/reference";
 import { GenerationFailureError } from "@server/services/tasks/failure";
 
 export type RunResult =
@@ -61,48 +80,178 @@ function readWithIdleTimeout(
   });
 }
 
-function failureResult(errorCode: "agent.upstream_failed" | "agent.model_unavailable"): RunResult {
+function failureResult(
+  errorCode:
+    | "agent.upstream_failed"
+    | "agent.model_unavailable"
+    | "agent.input_unavailable"
+    | "agent.context_exceeded",
+): RunResult {
   return { ok: false, error: errorCode, errorCode };
 }
 
-async function buildUpstreamMessages(
-  messages: AgentMessage[],
+function mediaCountsInMessages(messages: readonly AgentMessage[]): TextMediaCounts {
+  return messages.reduce(
+    (counts, message) => ({
+      images: counts.images + (message.images?.length ?? 0),
+      videos: counts.videos + (message.videos?.length ?? 0),
+      audios: counts.audios + (message.audios?.length ?? 0),
+    }),
+    { images: 0, videos: 0, audios: 0 },
+  );
+}
+
+function textCapabilitiesOfSnapshot(snapshot: ExecutionSnapshot): TextModelCapabilities {
+  return snapshot.textCapabilities ?? defaultTextCapabilities();
+}
+
+function placeholderMedia(message: AgentMessage, caps: TextModelCapabilities): ResolvedTextMedia | undefined {
+  const media: ResolvedTextMedia = {
+    ...(message.images?.length ? { images: message.images.map(() => "x") } : {}),
+    ...(message.videos?.length ? { videos: message.videos.map(() => "x") } : {}),
+    ...(message.audios?.length
+      ? {
+          audios: message.audios.map((): ResolvedTextAudioRef =>
+            caps.request.audioInput === "input_audio" ? { data: "x", format: "wav" } : "x",
+          ),
+        }
+      : {}),
+  };
+  return media.images || media.videos || media.audios ? media : undefined;
+}
+
+async function resolveMessageMedia(
+  message: AgentMessage,
   snapshot: ExecutionSnapshot,
-): Promise<Array<Record<string, unknown>>> {
-  const upstreamMessages: Array<Record<string, unknown>> = [];
-  for (const m of messages) {
-    if (m.role === "tool") {
-      upstreamMessages.push({
-        role: "tool",
-        tool_call_id: m.toolCallId ?? "",
-        content: m.content,
-      });
-      continue;
+  caps: TextModelCapabilities,
+): Promise<ResolvedTextMedia | undefined> {
+  const images = message.images?.length
+    ? await resolveRefImages(message.images, snapshot.refDelivery.image, caps.input.images.maxImageBytes)
+    : [];
+  const videos = message.videos?.length
+    ? await resolveRefVideo(message.videos, snapshot.refDelivery.video, caps.input.videos.maxVideoBytes)
+    : [];
+  const audios: ResolvedTextAudioRef[] = message.audios?.length
+    ? caps.request.audioInput === "input_audio"
+      ? await resolveRefAudioInput(message.audios, caps.input.audios.maxAudioBytes)
+      : await resolveRefAudio(message.audios, snapshot.refDelivery.audio, caps.input.audios.maxAudioBytes)
+    : [];
+  if (images.length === 0 && videos.length === 0 && audios.length === 0) return undefined;
+  return {
+    ...(images.length ? { images } : {}),
+    ...(videos.length ? { videos } : {}),
+    ...(audios.length ? { audios } : {}),
+  };
+}
+
+function buildAgentBudgetBody(input: {
+  messages: AgentMessage[];
+  snapshot: ExecutionSnapshot;
+  caps: TextModelCapabilities;
+  agent: boolean;
+  toolScope?: AgentToolScope;
+  thinkingLevel?: string;
+}): Record<string, unknown> {
+  const neutral: TextAgentMessageInput[] = input.messages.map((message) => {
+    const media = placeholderMedia(message, input.caps);
+    return {
+      role: message.role,
+      content: message.content,
+      ...(message.toolCalls?.length ? { toolCalls: message.toolCalls } : {}),
+      ...(message.toolCallId ? { toolCallId: message.toolCallId } : {}),
+      ...(media ? { media } : {}),
+    };
+  });
+  return buildTextRequestBody({
+    textCapabilities: input.caps,
+    executionConfig: input.snapshot.executionConfig,
+    protocol: input.snapshot.protocol,
+    upstreamModelKey: input.snapshot.upstreamModelKey,
+    paramSchema: input.snapshot.paramSchema,
+    constants: input.snapshot.executionConfig.constants,
+    messages: neutral,
+    thinkingLevel: input.thinkingLevel,
+    stream: true,
+    tools: input.agent ? agentToolRegistry.getOpenAiTools(input.toolScope) : undefined,
+    toolChoice: input.agent ? "auto" : undefined,
+    parallelToolCalls: input.agent ? false : undefined,
+  });
+}
+
+function agentEstimateTokens(input: {
+  messages: AgentMessage[];
+  snapshot: ExecutionSnapshot;
+  caps: TextModelCapabilities;
+  agent: boolean;
+  toolScope?: AgentToolScope;
+  thinkingLevel?: string;
+}): number {
+  return estimateTextRequestBodyTokens(
+    buildAgentBudgetBody(input),
+    input.caps,
+  );
+}
+
+/** 按当前快照线路预算裁剪旧回合：每次从原始消息重新计算，返回 null 表示当前轮仍超预算。 */
+function trimMessagesForSnapshot(input: {
+  messages: AgentMessage[];
+  snapshot: ExecutionSnapshot;
+  caps: TextModelCapabilities;
+  agent: boolean;
+  toolScope?: AgentToolScope;
+  thinkingLevel?: string;
+}): AgentMessage[] | null {
+  const budget = textInputBudget(input.caps.limits);
+  const estimate = (messages: AgentMessage[]) => agentEstimateTokens({ ...input, messages });
+  if (estimate(input.messages) <= budget) return input.messages;
+
+  const lastUserIndex = (() => {
+    for (let i = input.messages.length - 1; i >= 0; i -= 1) {
+      if (input.messages[i]!.role === "user") return i;
     }
-    if (m.role === "assistant" && m.toolCalls?.length) {
-      upstreamMessages.push({
-        role: "assistant",
-        content: m.content || null,
-        tool_calls: m.toolCalls.map((t) => ({
-          id: t.id,
-          type: "function",
-          function: { name: t.name, arguments: JSON.stringify(t.args ?? {}) },
-        })),
-      });
-      continue;
-    }
-    if (m.images && m.images.length > 0) {
-      const resolved = await resolveRefImages(m.images, snapshot.refDelivery.image);
-      const content: Array<Record<string, unknown>> = [{ type: "text", text: m.content }];
-      for (const url of resolved) {
-        content.push({ type: "image_url", image_url: { url } });
-      }
-      upstreamMessages.push({ role: m.role, content });
+    return -1;
+  })();
+  if (lastUserIndex < 0) return null;
+
+  const groups: number[][] = [];
+  let currentGroup: number[] | null = null;
+  for (let i = 0; i < lastUserIndex; i += 1) {
+    const message = input.messages[i]!;
+    if (message.role === "system") continue;
+    if (message.role === "user") {
+      currentGroup = [i];
+      groups.push(currentGroup);
     } else {
-      upstreamMessages.push({ role: m.role, content: m.content });
+      if (!currentGroup) {
+        currentGroup = [];
+        groups.push(currentGroup);
+      }
+      currentGroup.push(i);
     }
   }
-  return upstreamMessages;
+  if (groups.length === 0) return null;
+
+  for (let omittedGroups = 1; omittedGroups <= groups.length; omittedGroups += 1) {
+    const removed = new Set(groups.slice(0, omittedGroups).flat());
+    const notice: AgentMessage = {
+      role: "system",
+      content: `较早 ${omittedGroups} 组会话未发送，历史未删除`,
+    };
+    const candidate: AgentMessage[] = [];
+    let noticeInserted = false;
+    for (let i = 0; i < input.messages.length; i += 1) {
+      if (removed.has(i)) {
+        if (!noticeInserted) {
+          candidate.push(notice);
+          noticeInserted = true;
+        }
+        continue;
+      }
+      candidate.push(input.messages[i]!);
+    }
+    if (estimate(candidate) <= budget) return candidate;
+  }
+  return null;
 }
 
 type AttemptOutcome = { kind: "switch" } | { kind: "result"; result: RunResult };
@@ -111,17 +260,31 @@ async function runChatAttempt(input: {
   snapshot: ExecutionSnapshot;
   messages: AgentMessage[];
   agent: boolean;
+  toolScope?: AgentToolScope;
+  thinkingLevel?: string;
   signal?: AbortSignal;
   onDelta: (delta: string) => void;
+  onReasoning?: (delta: string) => void;
   startedAt: number;
 }): Promise<AttemptOutcome> {
-  const { snapshot, messages, agent, signal, onDelta, startedAt } = input;
+  const { snapshot, messages, agent, toolScope, thinkingLevel, signal, onDelta, onReasoning, startedAt } = input;
   const elapsed = () => Date.now() - startedAt;
   const optionId = snapshot.option.id;
+  const caps = textCapabilitiesOfSnapshot(snapshot);
 
-  let upstreamMessages: Array<Record<string, unknown>>;
+  let neutralMessages: TextAgentMessageInput[];
   try {
-    upstreamMessages = await buildUpstreamMessages(messages, snapshot);
+    neutralMessages = [];
+    for (const message of messages) {
+      const media = await resolveMessageMedia(message, snapshot, caps);
+      neutralMessages.push({
+        role: message.role,
+        content: message.content,
+        ...(message.toolCalls?.length ? { toolCalls: message.toolCalls } : {}),
+        ...(message.toolCallId ? { toolCallId: message.toolCallId } : {}),
+        ...(media ? { media } : {}),
+      });
+    }
   } catch (err: unknown) {
     const code = err instanceof GenerationFailureError ? err.errorCode : undefined;
     logEvent("chat.stream", {
@@ -149,17 +312,20 @@ async function runChatAttempt(input: {
     return { kind: "result", result: failureResult("agent.upstream_failed") };
   }
 
-  const body: Record<string, unknown> = {
-    ...cloneData(snapshot.executionConfig.constants ?? {}),
-    model: snapshot.upstreamModelKey,
-    messages: upstreamMessages,
+  const body = buildTextRequestBody({
+    textCapabilities: caps,
+    executionConfig: snapshot.executionConfig,
+    protocol: snapshot.protocol,
+    upstreamModelKey: snapshot.upstreamModelKey,
+    paramSchema: snapshot.paramSchema,
+    constants: snapshot.executionConfig.constants,
+    messages: neutralMessages,
+    thinkingLevel,
     stream: true,
-  };
-  if (agent) {
-    body.tools = agentToolRegistry.getOpenAiTools();
-    body.tool_choice = "auto";
-    body.parallel_tool_calls = false;
-  }
+    tools: agent ? agentToolRegistry.getOpenAiTools(toolScope) : undefined,
+    toolChoice: agent ? "auto" : undefined,
+    parallelToolCalls: agent ? false : undefined,
+  });
 
   let dispatcher: ReturnType<typeof createChannelDispatcher>;
   try {
@@ -252,6 +418,8 @@ async function runChatAttempt(input: {
       const data = line.slice(5).trim();
       if (!data) return false;
       if (data === "[DONE]") return true;
+      const reasoningDelta = extractSseReasoning(data);
+      if (reasoningDelta) onReasoning?.(reasoningDelta);
       const delta = extractSseDelta(data);
       if (delta) {
         if (!firstDeltaLogged) {
@@ -332,6 +500,8 @@ async function runChatAttempt(input: {
         return { kind: "result", result: failureResult("agent.upstream_failed") };
       }
       const text = extractChatCompletionText(data);
+      const reasoning = extractChatCompletionReasoning(data);
+      if (reasoning) onReasoning?.(reasoning);
       const toolCalls = agent ? extractChatToolCalls(data) : [];
       if (!text && toolCalls.length === 0) {
         logEvent("chat.stream", {
@@ -385,12 +555,16 @@ export async function runCompletionStream(args: {
   model: string;
   optionId: string;
   agent?: boolean;
+  toolScope?: AgentToolScope;
+  thinkingLevel?: string;
   signal?: AbortSignal;
   onDelta: (delta: string) => void;
+  onReasoning?: (delta: string) => void;
 }): Promise<RunResult> {
   const startedAt = Date.now();
   const attempted = new Set<string>();
   const agent = args.agent ?? false;
+  const requiredMediaCounts = mediaCountsInMessages(args.messages);
 
   for (;;) {
     const target = await resolveSubmitTarget({
@@ -407,11 +581,28 @@ export async function runCompletionStream(args: {
       });
       return failureResult("agent.model_unavailable");
     }
+    if (
+      !textCapabilitiesSatisfyInput(target.summary.textCapabilities, requiredMediaCounts)
+    ) {
+      const errorCode = attempted.size === 0 ? "agent.input_unavailable" : "agent.upstream_failed";
+      logEvent("chat.stream", {
+        level: "warn",
+        stage: "input_unavailable",
+        model: args.model,
+        optionId: args.optionId,
+        imageCount: requiredMediaCounts.images,
+        videoCount: requiredMediaCounts.videos,
+        audioCount: requiredMediaCounts.audios,
+        errorCode,
+      });
+      return failureResult(errorCode);
+    }
     const selection = await selectRouteForOption({
       graph: target.graph,
       option: target.option,
       capability: "text",
       excludedRouteIds: attempted,
+      requiredMediaCounts,
     });
     if (!selection.route) {
       const errorCode = attempted.size === 0 ? "agent.model_unavailable" : "agent.upstream_failed";
@@ -438,12 +629,33 @@ export async function runCompletionStream(args: {
       return failureResult("agent.model_unavailable");
     }
 
+    const caps = textCapabilitiesOfSnapshot(snapshot);
+    const trimmedMessages = trimMessagesForSnapshot({
+      messages: args.messages,
+      snapshot,
+      caps,
+      agent,
+      toolScope: args.toolScope,
+      thinkingLevel: args.thinkingLevel,
+    });
+    if (!trimmedMessages) {
+      logEvent("chat.stream", {
+        level: "warn",
+        stage: "context_exceeded",
+        optionId: args.optionId,
+      });
+      return failureResult("agent.context_exceeded");
+    }
+
     const outcome = await runChatAttempt({
       snapshot,
-      messages: args.messages,
+      messages: trimmedMessages,
       agent,
+      toolScope: args.toolScope,
+      thinkingLevel: args.thinkingLevel,
       signal: args.signal,
       onDelta: args.onDelta,
+      onReasoning: args.onReasoning,
       startedAt,
     });
     if (outcome.kind === "result") return outcome.result;

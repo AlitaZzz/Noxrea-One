@@ -1,4 +1,4 @@
-import type { CanvasOperation } from "@leosa/shared/canvas-operations";
+import type { CanvasOperation } from "@leosa/shared/canvas-document-ops";
 import { describe, expect, it } from "vitest";
 
 import {

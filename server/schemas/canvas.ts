@@ -10,7 +10,7 @@ import {
   CANVAS_OPERATIONS_MAX_PER_REQUEST,
   CANVAS_SET_FIELDS,
   type CanvasJsonValue,
-} from "@leosa/shared/canvas-operations";
+} from "@leosa/shared/canvas-document-ops";
 import { PROJECT_NAME_MAX_LENGTH } from "@leosa/shared/project";
 import { isStorageKey } from "@leosa/shared/url";
 import { pgPositiveIntSchema } from "@server/schemas/primitives";
@@ -110,6 +110,8 @@ export const canvasOperationsEnvelopeSchema = z
     mutationId: z.string().min(CANVAS_MUTATION_ID_MIN_LENGTH).max(CANVAS_MUTATION_ID_MAX_LENGTH),
     // 编辑权租约令牌（fencing token）：必须携带，由写用例在项目写临界区内校验
     lease: pgPositiveIntSchema,
+    baseRevision: z.number().int().min(0),
+    snapshotHash: z.string().min(1).max(64),
     operations: z.array(z.unknown()).min(1).max(CANVAS_OPERATIONS_MAX_PER_REQUEST),
   })
   .strict();

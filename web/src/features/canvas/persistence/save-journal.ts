@@ -8,16 +8,20 @@
  * 反馈——读取失败（IndexedDB 不可用 / 打开超时 / 读取异常）抛出错误，调用方据此停用
  * 本页本地记录读写以免覆盖已有记录；写入 / 删除失败返回 false。两者都不阻断在线保存。
  */
-import type { CanvasOperation } from "@leosa/shared/canvas-operations";
+import type { CanvasOperation } from "@leosa/shared/canvas-document-ops";
 import { type DBSchema, type IDBPDatabase, openDB } from "idb";
 
 import type { CanvasData } from "../types";
 
-export const CANVAS_SAVE_PENDING_VERSION = 2;
+export const CANVAS_SAVE_PENDING_VERSION = 3;
 
 export interface CanvasSavePendingBatch {
   version: typeof CANVAS_SAVE_PENDING_VERSION;
   mutationId: string;
+  /** 批次基线 revision（创建时已确认基线） */
+  baseRevision: number;
+  /** 批次基线快照哈希 */
+  snapshotHash: string;
   operations: CanvasOperation[];
   /** 已确认基线 + operations 所得的文档（确认后推进基线用）。 */
   snapshot: CanvasData;

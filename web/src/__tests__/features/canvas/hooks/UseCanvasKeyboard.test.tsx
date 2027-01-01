@@ -98,7 +98,6 @@ afterEach(cleanup);
 const shell = {
   explorerOpen: false,
   toggleExplorer: vi.fn(),
-  openAgent: vi.fn(),
   shortcutsOpen: false,
   openShortcuts: mocks.openShortcuts,
   closeShortcuts: vi.fn(),

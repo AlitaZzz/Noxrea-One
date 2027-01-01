@@ -11,11 +11,13 @@ import type { PrismaClient } from "@server/core/database/generated/client";
 import { joinCanvasRoom, resetCanvasPresence } from "@server/services/canvas/editor-lease";
 import {
   applyCanvasProjectOperations,
-  CanvasFieldConflictError,
   CanvasLeaseLostError,
   CanvasMutationIdReusedError,
+  CanvasSnapshotStaleError,
 } from "@server/services/canvas/project-write";
-import { CanvasOperationRejectedError } from "@leosa/shared/canvas-operations";
+import { CanvasOperationRejectedError } from "@leosa/shared/canvas-document-ops";
+import { canvasSnapshotHash } from "@leosa/shared/canvas-snapshot";
+import { canonicalizeCanvasDocumentValue } from "@leosa/shared/canvas-document";
 import { databaseTestsEnabled, setupTestDatabase } from "../../helpers/test-database";
 import { testUid } from "../../helpers/test-ids";
 
@@ -49,14 +51,7 @@ beforeEach(async () => {
       id: PROJECT_ID,
       userId: USER_ID,
       name: "Integration",
-      canvasData: JSON.stringify({
-        nodes: [{ id: "n1", type: "text-node", position: { x: 0, y: 0 }, data: { label: "a" } }],
-        edges: [],
-        viewport: { x: 0, y: 0, zoom: 1 },
-        minimapVisible: true,
-        snapEnabled: true,
-        agentModel: null,
-      }),
+      canvasData: JSON.stringify(INITIAL_CANVAS),
       nodeCount: 1,
     },
   });
@@ -66,14 +61,38 @@ function leaseToken(sid = LEASE_SID): number {
   return joinCanvasRoom(PROJECT_ID, sid, () => {}).leaseToken;
 }
 
+const INITIAL_CANVAS = {
+  nodes: [{ id: "n1", type: "text-node", position: { x: 0, y: 0 }, data: { label: "a" } }],
+  edges: [],
+  viewport: { x: 0, y: 0, zoom: 1 },
+  minimapVisible: true,
+  snapEnabled: true,
+  agentModel: null,
+};
+const initialSnapshotHash = canvasSnapshotHash(canonicalizeCanvasDocumentValue(INITIAL_CANVAS));
+
+async function currentEnvelope() {
+  const row = await prisma.canvasProject.findUniqueOrThrow({ where: { id: PROJECT_ID } });
+  return {
+    baseRevision: row.revision,
+    snapshotHash: canvasSnapshotHash(
+      canonicalizeCanvasDocumentValue(JSON.parse(row.canvasData) as Record<string, unknown>),
+    ),
+  };
+}
+
 function input(overrides: {
   mutationId?: string;
   lease?: number;
   operations?: Array<Record<string, unknown>>;
+  baseRevision?: number;
+  snapshotHash?: string;
 } = {}) {
   return {
     mutationId: overrides.mutationId ?? MUTATION_ID,
     lease: overrides.lease ?? leaseToken(),
+    baseRevision: overrides.baseRevision ?? 1,
+    snapshotHash: overrides.snapshotHash ?? initialSnapshotHash,
     operations: (overrides.operations ?? [
       { type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "a", value: "b" }] },
     ]) as never,
@@ -130,6 +149,7 @@ describe.skipIf(!databaseTestsEnabled)("applyCanvasProjectOperations（真实 Po
   it("同 mutationId 同请求重放：返回首次结果，不重复应用、revision 与回执不增加", async () => {
     const first = await applyCanvasProjectOperations(PROJECT_ID, USER_ID, input({ lease: leaseToken() }));
     const secondTurn = input({
+      ...(await currentEnvelope()),
       mutationId: "mutation-integration-0002",
       operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "b", value: "c" }] }],
     });
@@ -164,7 +184,7 @@ describe.skipIf(!databaseTestsEnabled)("applyCanvasProjectOperations（真实 Po
     expect(await prisma.canvasMutationReceipt.count()).toBe(0);
   });
 
-  it("同一项目并发内容写由行锁串行：后到事务看到已提交的新值并返回字段冲突", async () => {
+  it("同一项目并发内容写由行锁串行：后到事务看到已提交的新值并返回快照过期", async () => {
     const results = await Promise.allSettled([
       applyCanvasProjectOperations(PROJECT_ID, USER_ID, input({
         mutationId: "mutation-concurrent-a",
@@ -180,8 +200,8 @@ describe.skipIf(!databaseTestsEnabled)("applyCanvasProjectOperations（真实 Po
     expect(fulfilled).toHaveLength(1);
     expect(rejected).toHaveLength(1);
     const failure = (rejected[0] as PromiseRejectedResult).reason;
-    expect(failure).toBeInstanceOf(CanvasFieldConflictError);
-    expect(failure).toMatchObject({ detail: { id: "n1", path: ["data", "label"] } });
+    expect(failure).toBeInstanceOf(CanvasSnapshotStaleError);
+    expect(failure).toMatchObject({ currentRevision: 2 });
     const row = await prisma.canvasProject.findUniqueOrThrow({ where: { id: PROJECT_ID } });
     expect(row.revision).toBe(2);
     expect(JSON.parse(row.canvasData)).toMatchObject({ nodes: [{ id: "n1", data: { label: expect.stringMatching(/^[bc]$/) } }] });
@@ -226,6 +246,7 @@ describe.skipIf(!databaseTestsEnabled)("applyCanvasProjectOperations（真实 Po
       PROJECT_ID,
       USER_ID,
       input({
+        ...(await currentEnvelope()),
         operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "b", value: "c" }] }],
       }),
     );

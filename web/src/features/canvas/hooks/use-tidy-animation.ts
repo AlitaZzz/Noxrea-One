@@ -98,7 +98,7 @@ export interface AnimateNodesOptions {
   /** 动画正常结束后的回调（被 cancel 时不会触发） */
   onDone?: () => void;
   /**
-   * 程序化整理（agent 的 arrange_canvas）置 true：逐帧写入不进用户操作历史。
+   * 程序化整理（agent 的 canvas_arrange）置 true：逐帧写入不进用户操作历史。
    * 动画可能被拖拽中途取消（onDone 不触发），因此按帧包裹而非整段包裹。
    */
   suppressTracking?: boolean;

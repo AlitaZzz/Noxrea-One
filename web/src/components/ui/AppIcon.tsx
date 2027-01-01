@@ -59,6 +59,7 @@ import {
   Lock as LucideLock,
   LogOut as LucideLogOut,
   Maximize as LucideMaximize,
+  Minimize2 as LucideMinimize2,
   Minus as LucideMinus,
   Moon as LucideMoon,
   MoonStar as LucideMoonStar,
@@ -114,11 +115,13 @@ import { Settings05Icon } from "./icons/common/Settings05Icon";
 import { TrashIcon } from "./icons/common/TrashIcon";
 
 export * from './icons/agent/ArrangeIcon';
+export * from './icons/agent/AutoGenerateIcon';
 export * from './icons/agent/CanvasStateIcon';
 export * from './icons/agent/ConnectNodesIcon';
 export * from './icons/agent/CreateNodeIcon';
 export * from './icons/agent/DuplicateIcon';
 export * from './icons/agent/HistoryIcon';
+export * from './icons/agent/ManualGenerateIcon';
 export * from './icons/agent/MoveIcon';
 export * from './icons/agent/NewChatIcon';
 export * from './icons/agent/NodeDetailIcon';
@@ -363,6 +366,7 @@ const Minus = adaptIcon(LucideMinus);
 const Quote = adaptIcon(LucideQuote);
 const Type = adaptIcon(LucideType);
 const Wand2 = adaptIcon(LucideWand2);
+const Minimize2Outlined = adaptIcon(LucideMinimize2);
 
 export type PromptTemplateIcon = ComponentType<{ className?: string; style?: CSSProperties }>;
 
@@ -400,13 +404,13 @@ export {
   DashboardOutlined, DatabaseOutlined, DeleteNodeIcon, DeleteOutlined, DownloadOutlined, DownOutlined, EditOutlined, EllipsisOutlined,
   ExclamationCircleOutlined, ExpandOutlined, FlipHorizontal, FlipVertical, FolderAddOutlined,
   FolderOpenOutlined, FolderOutlined, FontSizeOutlined, FullscreenOutlined, GlobeOutlined, Heading1, Heading2,
-  Heading3, HealthOutlined, HolderOutlined, InfoCircleOutlined, Italic, KeyboardOutlined, LeftOutlined, LinkOutlined, List, ListOrdered, LockOutlined, LogoutOutlined, Minus,
-  MinusOutlined, MoonOutlined, PartitionOutlined, PauseCircleFilled, PictureOutlined,
+  Heading3, HealthOutlined, HolderOutlined, InfoCircleOutlined, Italic, KeyboardOutlined, LeftOutlined, LinkOutlined, List, ListOrdered, LockOutlined, LogoutOutlined, Minimize2Outlined, Minus,
+MinusOutlined, MoonOutlined, PartitionOutlined, PauseCircleFilled, PictureOutlined,
   PlayCircleFilled, PlayCircleOutlined, PlusOutlined, Quote, RedoOutlined,
   ReloadOutlined, RightOutlined, RobotOutlined, RotateRightOutlined, ScissorOutlined,
   SearchOutlined, SelectOutlined, SettingOutlined, SnippetsOutlined, SparklesOutlined, SpeedOutlined, StarFilled, StarOutlined, StepBackwardOutlined,
   StepForwardOutlined, Strikethrough, SunOutlined, SwapOutlined, ThemeModeOutlined, Type, Underline, UndoOutlined, UploadOutlined, UserOutlined,
-  VideoCameraOutlined, Wand2, WarningOutlined, WorkflowOutlined, ZoomInOutlined, ZoomOutOutlined,
+VideoCameraOutlined, Wand2, WarningOutlined, WorkflowOutlined, ZoomInOutlined, ZoomOutOutlined,
 };
 
 export function LoadingOutlined({

@@ -25,24 +25,23 @@
 "use client";
 
 import { deriveAgentSessionTitle } from "@leosa/shared/agent";
+import { stableStringify } from "@leosa/shared/canvas-snapshot";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { agentApi } from "@/features/canvas/agent/api";
 import { useAgentSessions } from "@/features/canvas/agent/hooks/use-agent-sessions";
-import { getCanvasAgentRuntime } from "@/features/canvas/agent/Runtime";
 import { serializeCanvasState } from "@/features/canvas/agent/tools/canvas-state";
-import { executeCanvasToolCall } from "@/features/canvas/agent/tools/executors";
+import { executeCanvasToolCallAsync } from "@/features/canvas/agent/tools/executors";
 import { PROMOTE_TEXT_TOOLS } from "@/features/canvas/agent/tools/Meta";
 import type {
-  AgentToolCall,
   ChatMessage,
-  ConfirmDecision,
-  PendingConfirmation,
+  PendingQuestion,
+  QuestionAnswer,
   ToolCallView,
 } from "@/features/canvas/agent/types";
 import { drainUserActions } from "@/features/canvas/agent/user-action-tracker";
-import { applyConfirmSelections, collectConfirmTargetNodeIds, expandGroupDeletionIds } from "@/features/canvas/agent/utils/confirm-selection";
-import { markDirtyImmediate, useCanvasStore } from "@/features/canvas/stores/canvas-store";
+import { getCanvasSnapshotHash } from "@/features/canvas/commands/snapshot";
+import { markDirtyImmediate } from "@/features/canvas/stores/canvas-store";
 import { beginHistoryTransaction, cancelHistoryTransaction, commitHistoryTransaction, type HistoryOrigin } from "@/features/canvas/stores/history-recorder";
 import { resolveResponseError } from "@/lib/api/error-message";
 import i18n from "@/lib/i18n/config";
@@ -51,8 +50,8 @@ import { readSseStream } from "@/lib/sse";
 /** 工具续轮上限：防止模型反复调用失败工具造成死循环 */
 const MAX_TOOL_ROUNDS = 12;
 
-/** 需要用户确认后才执行的工具（提议-确认流程）：破坏性删除类与全画布重排 */
-const CONFIRM_REQUIRED_TOOLS = new Set(["delete_nodes", "delete_edges", "arrange_canvas"]);
+/** 本轮只读调用总预算：超过后返回 readLoopGuard 回执，不执行读取。 */
+const MAX_READ_CALLS_PER_TURN = 8;
 
 /** 回合撤销记录：回合推送历史条目成功后登记，供末尾 section 渲染「撤销此轮」按钮 */
 interface TurnUndoRecord {
@@ -97,52 +96,44 @@ export function useCanvasAgentStream(model: string, optionId: string, projectId?
   }, []);
 
   const clearPendingPlaceholders = useCallback(() => {
-    setMessages((prev) => prev.filter((m) => !(m.role === "assistant" && !m.content && !m.toolCalls)));
+    setMessages((prev) => prev.filter((m) => !(m.role === "assistant" && !m.content && !m.toolCalls && !m.reasoning)));
   }, []);
 
-  // ── 提议-确认：删除类/整理画布工具先等用户确认再执行 ──
-  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirmation | null>(null);
-  const confirmResolveRef = useRef<((decision: ConfirmDecision) => void) | null>(null);
+  // ── ask_user：向用户提出结构化问题并等待回答 ──
+  const [pendingQuestion, setPendingQuestion] = useState<PendingQuestion | null>(null);
+  const questionResolveRef = useRef<((answer: QuestionAnswer) => void) | null>(null);
 
   // ── 回合撤销：最近一次成功入栈的回合记录（末尾 section 的「撤销此轮」按钮） ──
   const [lastTurnUndo, setLastTurnUndo] = useState<TurnUndoRecord | null>(null);
 
-  /** 用户在确认卡片上提交决定；停止对话/新对话/切会话也走此兜底（视为拒绝） */
-  const respondToConfirm = useCallback((decision: ConfirmDecision) => {
-    const resolve = confirmResolveRef.current;
-    confirmResolveRef.current = null;
-    setPendingConfirm(null);
-    // 蒙层清理唯一收口：批准/取消/停止/新对话/切会话都经过这里（幂等）
-    useCanvasStore.getState().clearAgentPreview();
-    resolve?.(decision);
+  /** 用户提交问卷回答；停止对话/新对话/切会话走兜底（视为跳过） */
+  const respondToQuestion = useCallback((answer: QuestionAnswer) => {
+    const resolve = questionResolveRef.current;
+    questionResolveRef.current = null;
+    setPendingQuestion(null);
+    resolve?.(answer);
   }, []);
 
-  /** 挂起确认卡片并等待用户决定：设置画布幻影蒙层并聚焦目标节点 */
-  const requestConfirmation = useCallback((calls: AgentToolCall[]) => {
-    return new Promise<ConfirmDecision>((resolve) => {
-      const nodes = useCanvasStore.getState().nodes;
-      const targetNodeIds = collectConfirmTargetNodeIds(calls, nodes);
-      if (targetNodeIds.length > 0) {
-        useCanvasStore.getState().setAgentPreview(targetNodeIds);
-        getCanvasAgentRuntime()?.focusNodes(targetNodeIds);
-      }
-      confirmResolveRef.current = resolve;
-      setPendingConfirm({
+  const requestQuestion = useCallback((callId: string, args: Record<string, unknown>) => {
+    return new Promise<QuestionAnswer>((resolve) => {
+      const rawOptions = Array.isArray(args.options) ? args.options : [];
+      const options = rawOptions
+        .filter((o): o is Record<string, unknown> => !!o && typeof o === "object")
+        .map((o, index) => ({
+          id: typeof o.id === "string" ? o.id : String(index + 1),
+          label: typeof o.label === "string" ? o.label : "",
+          ...(typeof o.description === "string" ? { description: o.description } : {}),
+        }))
+        .filter((o) => o.label.length > 0);
+      questionResolveRef.current = resolve;
+      setPendingQuestion({
         id: crypto.randomUUID(),
-        // 勾选卡按「实际删除集合」呈现：delete_nodes 的组 id 展开为组 + 全体成员
-        // （容器型语义，删组连带成员），回写时 applyConfirmSelections 再按勾选翻译
-        calls: calls.map((c) => {
-          if (c.name !== "delete_nodes") return { id: c.id, name: c.name, args: JSON.stringify(c.args) };
-          const listed = Array.isArray((c.args as { nodeIds?: unknown }).nodeIds)
-            ? (c.args as { nodeIds: unknown[] }).nodeIds.filter((x): x is string => typeof x === "string")
-            : [];
-          return {
-            id: c.id,
-            name: c.name,
-            args: JSON.stringify({ ...c.args, nodeIds: expandGroupDeletionIds(nodes, listed) }),
-          };
-        }),
-        targetNodeIds,
+        toolCallId: callId,
+        question: typeof args.question === "string" ? args.question : "请补充信息",
+        options,
+        multiple: args.multiple === true,
+        allowFreeText: args.allowFreeText === true || options.length === 0,
+        skippable: args.skippable === true,
       });
     });
   }, []);
@@ -159,8 +150,8 @@ export function useCanvasAgentStream(model: string, optionId: string, projectId?
     streamingRef.current = false;
     setIsStreaming(false);
     clearPendingPlaceholders();
-    respondToConfirm({ approved: false });
-  }, [clearPendingPlaceholders, respondToConfirm]);
+    respondToQuestion({ skipped: true, selected: [] });
+  }, [clearPendingPlaceholders, respondToQuestion]);
 
   // 组件卸载时中止在途请求并使回合失格，避免卸载后的响应/续轮继续消费
   useEffect(() => () => stopStream(), [stopStream]);
@@ -177,12 +168,14 @@ export function useCanvasAgentStream(model: string, optionId: string, projectId?
   const runStream = useCallback(
     async (
       res: Response,
-      placeholderId: string
-    ): Promise<{ hasTool: boolean; toolCalls: ToolCallView[]; assistantId: string; text: string }> => {
+      placeholderId: string,
+      isActive: () => boolean,
+    ): Promise<{ hasTool: boolean; toolCalls: ToolCallView[]; assistantId: string; text: string; reasoning: string }> => {
       if (!res.ok) throw new Error(await resolveResponseError(res, "agent.request_failed"));
       if (!res.body) throw new Error(i18n.t("error.parse_failed"));
 
       let accText = "";
+      let accReasoning = "";
       let accToolCalls: ToolCallView[] = [];
       let doneHasTool = false;
 
@@ -202,29 +195,74 @@ export function useCanvasAgentStream(model: string, optionId: string, projectId?
       await readSseStream(
         res.body,
         (event, parsed) => {
+          // 停止 / 新对话 / 切会话后旧流仍可能收到迟到事件：失格流不得再改任何消息
+          if (!isActive()) return;
           if (event === "delta") {
             const delta = typeof parsed.delta === "string" ? parsed.delta : "";
             accText += delta;
             patchAssistant({ content: accText });
+          } else if (event === "reasoning") {
+            const delta = typeof parsed.delta === "string" ? parsed.delta : "";
+            if (delta) {
+              accReasoning += delta;
+              patchAssistant({ reasoning: accReasoning });
+            }
           } else if (event === "tool_call") {
             accToolCalls.push({
               id: typeof parsed.id === "string" ? parsed.id : "",
               name: typeof parsed.name === "string" ? parsed.name : "",
               args: typeof parsed.args === "string" ? parsed.args : JSON.stringify(parsed.args ?? {}),
               ...(typeof parsed.label === "string" ? { label: parsed.label } : {}),
+              ...(parsed.execute === "server" ? { execute: "server" as const } : {}),
+              ...(typeof parsed.kind === "string" ? { kind: parsed.kind as ToolCallView["kind"] } : {}),
             });
+          } else if (event === "tool_result") {
+            const resultId = typeof parsed.toolCallId === "string" ? parsed.toolCallId : "";
+            if (resultId) {
+              setMessages((prev) => [
+                ...prev,
+                {
+                  id: crypto.randomUUID(),
+                  role: "tool",
+                  content: typeof parsed.result === "string" ? parsed.result : "",
+                  toolCallId: resultId,
+                  failed: parsed.failed === true,
+                },
+              ]);
+            }
           } else if (event === "done") {
             const toolCalls = Array.isArray(parsed.toolCalls)
               ? (parsed.toolCalls as Record<string, unknown>[])
               : [];
             doneHasTool = toolCalls.length > 0;
             if (doneHasTool) {
-              accToolCalls = toolCalls.map((t) => ({
+              const doneCalls = toolCalls.map((t) => ({
                 id: typeof t.id === "string" ? t.id : "",
                 name: typeof t.name === "string" ? t.name : "",
                 args: typeof t.args === "string" ? t.args : JSON.stringify(t.args ?? {}),
                 ...(typeof t.label === "string" ? { label: t.label } : {}),
+                ...(t.execute === "server" ? { execute: "server" as const } : {}),
+                ...(typeof t.kind === "string" ? { kind: t.kind as ToolCallView["kind"] } : {}),
+                ...(t.resolved === true ? { resolved: true } : {}),
               }));
+              // 服务端内部续轮可能先通过 tool_call 下发过服务端工具调用，再在最终 done 里
+              // 只带本轮客户端调用；按 id 合并并让 done 版本覆盖（补全 resolved 等标记），
+              // 否则已执行的工具行会在实时 UI 中消失，只留下失配的 tool 结果消息。
+              const doneById = new Map(doneCalls.filter((call) => call.id).map((call) => [call.id, call]));
+              const merged: ToolCallView[] = [];
+              const seen = new Set<string>();
+              for (const call of accToolCalls) {
+                const next = (call.id && doneById.get(call.id)) || call;
+                if (next.id && seen.has(next.id)) continue;
+                if (next.id) seen.add(next.id);
+                merged.push(next);
+              }
+              for (const call of doneCalls) {
+                if (call.id && seen.has(call.id)) continue;
+                if (call.id) seen.add(call.id);
+                merged.push(call);
+              }
+              accToolCalls = merged;
             }
           } else if (event === "error") {
             // 结构化错误码优先走本地化文案；无码或未收录时原样展示上游文案
@@ -241,14 +279,22 @@ export function useCanvasAgentStream(model: string, optionId: string, projectId?
       );
 
       if (accToolCalls.length > 0) patchAssistant({ toolCalls: accToolCalls });
-      return { hasTool: doneHasTool, toolCalls: accToolCalls, assistantId, text: accText };
+      return { hasTool: doneHasTool, toolCalls: accToolCalls, assistantId, text: accText, reasoning: accReasoning };
     },
     []
   );
 
   /** 发送一条用户消息并驱动整个对话（含工具续轮） */
   const sendChat = useCallback(
-    async (text: string) => {
+    async (
+      text: string,
+      options?: {
+        refImages?: string[];
+        refVideos?: string[];
+        refAudios?: string[];
+        thinkingLevel?: string;
+      },
+    ) => {
       const trimmed = text.trim();
       if (!trimmed || streamingRef.current) return;
 
@@ -289,6 +335,9 @@ export function useCanvasAgentStream(model: string, optionId: string, projectId?
         token: null as object | null,
         mutated: false,
       };
+      const readCache = new Map<string, { content: string; snapshotHash: string }>();
+      const readReplayCounts = new Map<string, number>();
+      let readCallCount = 0;
       const ensureTurnSnapshot = () => {
         if (turn.token) return;
         // 首个工具前立即占位：后续用户中途编辑压在其上（栈序单调）；工具写入以
@@ -321,6 +370,10 @@ export function useCanvasAgentStream(model: string, optionId: string, projectId?
           model,
           optionId,
           content: trimmed,
+          refImages: options?.refImages,
+          refVideos: options?.refVideos,
+          refAudios: options?.refAudios,
+          thinkingLevel: options?.thinkingLevel,
           canvasState: serializeCanvasState(),
           // 自上一条消息以来用户在画布上的操作 diff（取走即清空）
           userActions: drainUserActions(),
@@ -330,7 +383,7 @@ export function useCanvasAgentStream(model: string, optionId: string, projectId?
         // 迟到响应（abort 被网络层/mock 忽略时响应仍可能送达）：本回合已失效，
         // 响应整体丢弃——占位已由失效事件清理，本续体无权再做任何事
         if (!isMyTurn()) return;
-        let result = await runStream(res, placeholderId);
+        let result = await runStream(res, placeholderId, isMyTurn);
 
         // 工具续轮循环
         for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
@@ -338,7 +391,7 @@ export function useCanvasAgentStream(model: string, optionId: string, projectId?
           // true，读它会把已停止的本回合复活成僵尸（继续执行工具、覆写 abortRef）
           if (!isMyTurn()) break;
           if (!result.hasTool) {
-            if (!result.text && !result.toolCalls.length) {
+            if (!result.text && !result.toolCalls.length && !result.reasoning) {
               // setState updater 是延迟执行的：result 在后续轮次会被重新赋值，
               // 闭包必须捕获本轮 id 快照，否则会删错消息
               const finishedId = result.assistantId;
@@ -353,16 +406,15 @@ export function useCanvasAgentStream(model: string, optionId: string, projectId?
             try {
               args = JSON.parse(c.args || "{}") as Record<string, unknown>;
             } catch { /* 参数不合法时按空对象处理，执行器会给错误提示 */ }
-            return { id: c.id, name: c.name, args };
+            return { id: c.id, name: c.name, args, execute: c.execute, kind: c.kind, resolved: c.resolved };
           });
-          const displayCalls = toolCalls.filter((c) => !PROMOTE_TEXT_TOOLS.has(c.name));
-          const messageUserCalls = toolCalls.filter((c) => PROMOTE_TEXT_TOOLS.has(c.name));
+          const clientCalls = toolCalls.filter((c) => c.execute !== "server" && !c.resolved);
+          const displayCalls = clientCalls.filter((c) => !PROMOTE_TEXT_TOOLS.has(c.name));
+          const messageUserCalls = clientCalls.filter((c) => PROMOTE_TEXT_TOOLS.has(c.name));
 
           for (const c of messageUserCalls) {
             const text0 = typeof c.args.text === "string" ? c.args.text.trim() : "";
             if (text0) {
-              // setState updater 延迟执行时 result 已被下一轮重新赋值，
-              // 必须捕获本轮 assistantId 快照，否则回复文本提升到错误消息上（idx -1 静默丢失）
               const promotedId = result.assistantId;
               setMessages((prev) => {
                 const idx = prev.findIndex((m) => m.id === promotedId);
@@ -376,69 +428,67 @@ export function useCanvasAgentStream(model: string, optionId: string, projectId?
             }
           }
 
-          // 执行画布工具（message_user 之外）；删除类/整理画布操作先请求用户确认（提议-确认）
+          // 执行画布工具：写操作直接执行并纳入回合历史（一次撤销可回退整轮）
           const preSnapshot = displayCalls.length > 0;
           if (preSnapshot) ensureTurnSnapshot();
-          const autoCalls = displayCalls.filter((c) => !CONFIRM_REQUIRED_TOOLS.has(c.name));
-          const confirmCalls = displayCalls.filter((c) => CONFIRM_REQUIRED_TOOLS.has(c.name));
           const turnHistory: HistoryOrigin = turn.token
             ? { kind: "transaction", token: turn.token }
             : { kind: "skip" };
-          const results = autoCalls.map((call) => executeCanvasToolCall(call, turnHistory));
+
+          const questionCalls = displayCalls.filter((c) => c.name === "ask_user");
+          const actionCalls = displayCalls.filter((c) => c.name !== "ask_user");
+          const results: Awaited<ReturnType<typeof executeCanvasToolCallAsync>>[] = [];
+          for (const call of actionCalls) {
+            if (call.kind === "read") {
+              if (readCallCount >= MAX_READ_CALLS_PER_TURN) {
+                results.push({
+                  toolCallId: call.id,
+                  content: JSON.stringify({
+                    readLoopGuard: true,
+                    message: "本轮只读调用已达上限，请使用已有结果继续或执行写操作，不要继续读取",
+                  }),
+                  mutated: false,
+                });
+                continue;
+              }
+              const snapshotHash = getCanvasSnapshotHash();
+              const cacheKey = `${call.name}:${stableStringify(call.args)}`;
+              const cached = readCache.get(cacheKey);
+              if (cached && cached.snapshotHash === snapshotHash) {
+                const replayCount = (readReplayCounts.get(cacheKey) ?? 0) + 1;
+                readReplayCounts.set(cacheKey, replayCount);
+                results.push({
+                  toolCallId: call.id,
+                  content: JSON.stringify({
+                    cacheReplay: true,
+                    replayCount,
+                    message: "该只读结果已在本轮上下文中，请直接使用已有结果，不要再次读取",
+                  }),
+                  mutated: false,
+                });
+                continue;
+              }
+              const out = await executeCanvasToolCallAsync(call, turnHistory);
+              readCallCount += 1;
+              if (!out.failed) readCache.set(cacheKey, { content: out.content, snapshotHash });
+              results.push(out);
+              continue;
+            }
+            results.push(await executeCanvasToolCallAsync(call, turnHistory));
+          }
           if (results.some((r) => r.mutated)) {
-            // 规则 2.7：工具轮次只要有画布变更（mutated）即触发一次保存意图，覆盖只写 store
-            // 不发意图的路径（如 connect_nodes 仅 setEdges）。执行后立即触发，不等后续确认
-            // 弹窗或流式续轮——等待期间停止 / 异常导致回合中断也不丢失保存意图。
             turn.mutated = true;
             markDirtyImmediate();
           }
-          if (confirmCalls.length > 0) {
-            const decision = await requestConfirmation(confirmCalls);
-            // 等待确认期间被 新对话/停止/切换 会话失效则不再续轮：
-            // 按本回合世代判断，共享 streamingRef 已会被新回合翻回 true
+          for (const call of questionCalls) {
+            const answer = await requestQuestion(call.id, call.args);
             if (!isMyTurn()) break;
-            if (decision.approved) {
-              const { calls: execCalls, skipped, dropped } = applyConfirmSelections(
-                confirmCalls,
-                decision.selections,
-                useCanvasStore.getState().nodes,
-              );
-              const confirmedResults = execCalls.map((call) => executeCanvasToolCall(call, turnHistory));
-              // 被勾掉的子项在结果文本里说明，供模型了解只执行了勾选部分
-              for (const r of confirmedResults) {
-                const n = skipped[r.toolCallId] ?? 0;
-                results.push(n > 0 ? { ...r, content: `用户跳过了其中 ${n} 项，仅执行勾选部分。\n${r.content}` } : r);
-              }
-              for (const id of dropped) {
-                results.push({ toolCallId: id, content: "用户取消了此操作的全部勾选项，未执行。", mutated: false, skipped: true });
-              }
-              if (confirmedResults.some((r) => r.mutated)) {
-                turn.mutated = true;
-                markDirtyImmediate();
-              }
-              appendMessage({
-                id: crypto.randomUUID(),
-                role: "system",
-                content: "",
-                turnId,
-                confirmResult: {
-                  approved: true,
-                  executedCount: confirmedResults.length,
-                  skippedCount: Object.values(skipped).reduce((a, b) => a + b, 0),
-                },
-              });
-            } else {
-              for (const c of confirmCalls) {
-                results.push({ toolCallId: c.id, content: "用户拒绝了此操作，未执行。", mutated: false, skipped: true });
-              }
-              appendMessage({
-                id: crypto.randomUUID(),
-                role: "system",
-                content: "",
-                turnId,
-                confirmResult: { approved: false, executedCount: 0, skippedCount: 0 },
-              });
-            }
+            results.push({
+              toolCallId: call.id,
+              content: JSON.stringify(answer),
+              mutated: false,
+              skipped: answer.skipped,
+            });
           }
           // message_user 的结果单独回传（text 为空时如实告知模型）
           for (const c of messageUserCalls) {
@@ -449,6 +499,8 @@ export function useCanvasAgentStream(model: string, optionId: string, projectId?
               mutated: false,
             });
           }
+          // 等待工具 / 问卷期间可能已被停止 / 新对话 / 切会话失效：失格续体不得再写消息或发续轮请求
+          if (!isMyTurn()) break;
           if (results.length === 0) break;
 
           // 展示 tool 结果消息
@@ -468,6 +520,7 @@ export function useCanvasAgentStream(model: string, optionId: string, projectId?
           const nextPlaceholderId = crypto.randomUUID();
           appendMessage({ id: nextPlaceholderId, role: "assistant", content: "", turnId });
 
+          if (!isMyTurn()) break;
           const ctrl2 = new AbortController();
           // 循环顶部/确认后的世代校验到这里全部同步：失配续体进不了本行，
           // abortRef 不会被僵尸回合覆写（否则停止按钮将 abort 不到活跃回合）
@@ -482,13 +535,14 @@ export function useCanvasAgentStream(model: string, optionId: string, projectId?
             canvasState: serializeCanvasState(),
             // 续轮等待期间用户的增量操作（对齐 tldraw：agent 多轮期间改动可见）
             userActions: drainUserActions(),
+            thinkingLevel: options?.thinkingLevel,
             signal: ctrl2.signal,
           });
 
           // 迟到的续轮响应：本回合已失效，丢弃响应（下一轮守卫同样会拦，
           // 这里提前退出避免无意义的 result 读取）
           if (!isMyTurn()) break;
-          result = await runStream(res2, nextPlaceholderId);
+          result = await runStream(res2, nextPlaceholderId, isMyTurn);
         }
         // 轮数打满仍有工具调用：明确收尾，避免气泡永远挂着未执行的 chip
         //（仅本回合仍在位时；失配续体连这条提示也无权写）
@@ -526,7 +580,7 @@ export function useCanvasAgentStream(model: string, optionId: string, projectId?
         }
       }
     },
-    [appendMessage, patchNote, clearPendingPlaceholders, sessions, runStream, model, optionId, projectId, requestConfirmation]
+    [appendMessage, patchNote, clearPendingPlaceholders, sessions, runStream, model, optionId, projectId, requestQuestion]
   );
 
   return {
@@ -542,9 +596,9 @@ export function useCanvasAgentStream(model: string, optionId: string, projectId?
     sessions: sessions.sessions,
     loadSessions: sessions.loadSessions,
     deleteChat: sessions.deleteChat,
-    /** 提议-确认：待用户确认的删除类工具调用 */
-    pendingConfirm,
-    respondToConfirm,
+    /** ask_user：待用户回答的问卷 */
+    pendingQuestion,
+    respondToQuestion,
     /** 回合撤销：最近一次成功入栈的回合记录 */
     lastTurnUndo,
   };

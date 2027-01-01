@@ -20,7 +20,7 @@ import {
   generationPromptFromNodeData,
   observeActiveGenerationTask,
 } from "@/features/canvas/notifications/generation-completion-tracker";
-import { registerPreGenEntry } from "@/features/canvas/panels/use-generation-submit";
+import { registerPreGenEntry } from "@/features/canvas/shared/pre-gen-history";
 import { resolveTaskError } from "@/features/canvas/shared/task-error";
 import {
   flushAndWait,
@@ -46,7 +46,7 @@ export default function GenerationDownloadFailedOverlay({ nodeId, taskBinding }:
   if (retrying) {
     return (
       <div className="absolute inset-0 flex items-center justify-center rounded-lg bg-black/45">
-        <div className="h-7 w-7 animate-spin rounded-full border-2 border-blue-500 border-t-transparent" />
+        <div className="h-7 w-7 animate-spin rounded-full border-2 border-info border-t-transparent" />
       </div>
     );
   }

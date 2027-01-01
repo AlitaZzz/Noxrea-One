@@ -8,7 +8,6 @@ import type { ReactNode } from "react";
 
 import { ArrangeIcon } from "@/components/ui/AppIcon";
 import { CanvasStateIcon } from "@/components/ui/AppIcon";
-import { ConnectNodesIcon } from "@/components/ui/AppIcon";
 import { CreateNodeIcon } from "@/components/ui/AppIcon";
 import { DeleteNodeIcon } from "@/components/ui/AppIcon";
 import { DuplicateIcon } from "@/components/ui/AppIcon";
@@ -19,9 +18,8 @@ import { UnlinkIcon } from "@/components/ui/AppIcon";
 import { UpdateNodeIcon } from "@/components/ui/AppIcon";
 import { ViewportFocusIcon } from "@/components/ui/AppIcon";
 import type { ToolCallView } from "@/features/canvas/agent/types";
-import { expandGroupDeletionIds } from "@/features/canvas/agent/utils/confirm-selection";
+import { expandGroupDeletionIds } from "@/features/canvas/agent/utils/group-deletion";
 import { nodeLabelOf } from "@/features/canvas/agent/utils/node-display";
-import { getNodeKindLabelKey } from "@/features/canvas/registry/node-registry";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import i18n from "@/lib/i18n/config";
 
@@ -32,8 +30,6 @@ export const TERMINAL_TOOLS = new Set<string>(["message_user"]);
 /** 回复型工具：args.text 提升为 assistant content 展示，不渲染操作行、结果不进执行器。
     与 server definitions.ts 的 promoteTextToContent 标志保持同步，由 consistency.test 锁定 */
 export const PROMOTE_TEXT_TOOLS = new Set<string>(["message_user"]);
-
-const kindName = (k: string): string => (getNodeKindLabelKey(k) ? i18n.t(getNodeKindLabelKey(k)) : k);
 
 /** 按节点 id 查标题；查不到回退 id 前 6 位 */
 function nodeLabel(id: string): string {
@@ -59,32 +55,7 @@ export interface ToolMeta {
 }
 
 export const TOOL_META: Record<string, ToolMeta> = {
-  create_node: {
-    icon: <CreateNodeIcon />,
-    describe: (args) => {
-      const t = (k: string, opts?: Record<string, unknown>) => i18n.t(k, opts);
-      const items = asArray(args.nodes);
-      if (items.length === 0) return t("agent.tool.createNode");
-      const counts = new Map<string, number>();
-      for (const it of items) {
-        const kind = typeof (it as { kind?: unknown }).kind === "string" ? (it as { kind: string }).kind : "text";
-        counts.set(kind, (counts.get(kind) ?? 0) + 1);
-      }
-      // 每类「名称×数量」与分隔符均经 i18n 取当前语言形态，不硬编码中文标点
-      const summary = [...counts.entries()]
-        .map(([k, n]) => i18n.t("agent.tool.kindCount", { name: kindName(k), count: n }))
-        .join(i18n.t("agent.tool.listSeparator"));
-      return t("agent.tool.createNodeN", { count: items.length, summary });
-    },
-  },
-  update_node: {
-    icon: <UpdateNodeIcon />,
-    describe: (args) => {
-      const id = asString(args.nodeId);
-      return id ? i18n.t("agent.tool.updateNode", { label: nodeLabel(id) }) : i18n.t("agent.tool.updateNodePlain");
-    },
-  },
-  delete_nodes: {
+  canvas_delete_nodes: {
     icon: <DeleteNodeIcon />,
     describe: (args) => {
       // 容器型语义：删组连带成员，按展开后的实际删除集合计数（渲染期同步
@@ -96,28 +67,21 @@ export const TOOL_META: Record<string, ToolMeta> = {
         : i18n.t("agent.tool.deleteNode");
     },
   },
-  connect_nodes: {
-    icon: <ConnectNodesIcon />,
-    describe: (args) => {
-      const edges = asArray(args.edges);
-      return edges.length ? i18n.t("agent.tool.connectN", { count: edges.length }) : i18n.t("agent.tool.connect");
-    },
-  },
-  delete_edges: {
+  canvas_delete_edges: {
     icon: <UnlinkIcon />,
     describe: (args) => {
       const edges = asArray(args.edges);
       return edges.length ? i18n.t("agent.tool.deleteEdgesN", { count: edges.length }) : i18n.t("agent.tool.deleteEdges");
     },
   },
-  duplicate_node: {
+  canvas_duplicate_node: {
     icon: <DuplicateIcon />,
     describe: (args) => {
       const id = asString(args.nodeId);
       return id ? i18n.t("agent.tool.copyNodeLabeled", { label: nodeLabel(id) }) : i18n.t("agent.tool.copyNode");
     },
   },
-  move_node: {
+  canvas_move_node: {
     icon: <MoveIcon />,
     describe: (args) => {
       const id = asString(args.nodeId);
@@ -131,11 +95,11 @@ export const TOOL_META: Record<string, ToolMeta> = {
       return i18n.t("agent.tool.moveNodeLabeled", { label });
     },
   },
-  arrange_canvas: {
+  canvas_arrange: {
     icon: <ArrangeIcon />,
     describe: () => i18n.t("agent.tool.arrangeCanvas"),
   },
-  set_viewport: {
+  canvas_set_viewport: {
     icon: <ViewportFocusIcon />,
     describe: (args) => {
       const id = asString(args.nodeId);
@@ -146,7 +110,7 @@ export const TOOL_META: Record<string, ToolMeta> = {
       return i18n.t("agent.tool.setViewport");
     },
   },
-  select_nodes: {
+  canvas_select_nodes: {
     icon: <SelectIcon />,
     describe: (args) => {
       const ids = asArray(args.nodeIds);
@@ -157,7 +121,7 @@ export const TOOL_META: Record<string, ToolMeta> = {
         : i18n.t("agent.tool.selectNodesN", { count: ids.length });
     },
   },
-  get_canvas_state: {
+  canvas_get_state: {
     icon: <CanvasStateIcon />,
     describe: (args) => {
       const r = args.region;
@@ -166,7 +130,7 @@ export const TOOL_META: Record<string, ToolMeta> = {
       return hasRegion ? i18n.t("agent.tool.canvasStateRegion") : i18n.t("agent.tool.canvasState");
     },
   },
-  get_node_detail: {
+  canvas_get_node_detail: {
     icon: <NodeDetailIcon />,
     describe: (args) => {
       const ids = asArray(args.nodeIds);
@@ -176,6 +140,40 @@ export const TOOL_META: Record<string, ToolMeta> = {
         .join(i18n.t("agent.tool.listSeparator"));
       const more = ids.length > 3 ? i18n.t("agent.tool.readNodesMore", { count: ids.length }) : "";
       return i18n.t("agent.tool.readNodesList", { labels: shown, more });
+    },
+  },
+  canvas_list_capabilities: {
+    icon: <NodeDetailIcon />,
+    describe: () => "查看节点能力",
+  },
+  canvas_apply_ops: {
+    icon: <UpdateNodeIcon />,
+    describe: (args) => {
+      const count = asArray(args.ops).length;
+      return count > 0 ? `执行 ${count} 个画布操作` : "更新画布";
+    },
+  },
+  canvas_node_action: {
+    icon: <UpdateNodeIcon />,
+    describe: (args) => `执行节点动作 ${asString(args.action) ?? ""}`,
+  },
+  ask_user: {
+    icon: <CanvasStateIcon />,
+    describe: () => "询问用户",
+  },
+  media_generate: {
+    icon: <CreateNodeIcon />,
+    describe: () => "提交媒体生成",
+  },
+  media_get_task: {
+    icon: <CanvasStateIcon />,
+    describe: (args) => `查询生成任务 ${asString(args.taskId) ?? ""}`,
+  },
+  load_tool_group: {
+    icon: <CanvasStateIcon />,
+    describe: (args) => {
+      const groups = asArray(args.groups).filter((g): g is string => typeof g === "string");
+      return groups.length ? `加载工具组：${groups.join("、")}` : "加载工具组";
     },
   },
   message_user: {

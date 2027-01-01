@@ -1,7 +1,7 @@
 /**
  * CanvasSurface 内常驻的 React Flow Panel 外壳。
  *
- * 左上面板（项目菜单 + 保存状态）、左下控制条与右上 Agent 入口 / 账号头像菜单只依赖
+ * 左上面板（项目菜单 + 保存状态）、左下控制条与右上账号头像菜单只依赖
  * 页面端口与画布壳层状态；独立成组件后，资源管理器开合只重渲染这些 Panel，
  * 不波及 CanvasSurface 的节点/边渲染。
  */
@@ -9,17 +9,13 @@
 
 import { MiniMap, Panel } from "@xyflow/react";
 import type { CSSProperties } from "react";
-import { useTranslation } from "react-i18next";
 
-import { AgentIcon } from "@/components/ui/AppIcon";
-import { Button } from "@/components/ui/button";
 import { Popover, PopoverAnchor, PopoverAnchorPortal, PopoverContent } from "@/components/ui/popover";
 import CanvasControls from "@/features/canvas/controls/CanvasControls";
 import { CanvasShortcutsHelp } from "@/features/canvas/controls/CanvasShortcutsHelp";
 import ProjectToolbar from "@/features/canvas/controls/ProjectToolbar";
 import { ToolbarCustomizer } from "@/features/canvas/controls/ToolbarCustomizer";
 import { DRAWER_WIDTH } from "@/features/canvas/explorer/CanvasExplorer";
-import LimeRing from "@/features/canvas/shared/LimeRing";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { cn } from "@/lib/utils";
 
@@ -100,8 +96,7 @@ export function CanvasLeftPanels({ slots }: { slots: CanvasSurfaceSlots }) {
 }
 
 export function CanvasRightPanels({ slots }: { slots: CanvasSurfaceSlots }) {
-  const { t } = useTranslation();
-  const { explorerOpen, openAgent, shortcutsOpen, openShortcuts, closeShortcuts } = useCanvasShell();
+  const { explorerOpen, shortcutsOpen, openShortcuts, closeShortcuts } = useCanvasShell();
 
   return (
     <Panel position="top-right" style={{ margin: 0, paddingRight: 30, paddingTop: 30, pointerEvents: "none" }}>
@@ -111,17 +106,6 @@ export function CanvasRightPanels({ slots }: { slots: CanvasSurfaceSlots }) {
         className={cn("flex items-center gap-2 max-md:mt-11", explorerOpen && "max-lg:mt-11")}
         style={{ pointerEvents: "auto" }}
       >
-        <Button
-          type="button"
-          variant="outline"
-          size="lg"
-          className="agent-flow-button bg-background dark:bg-background"
-          onClick={openAgent}
-        >
-          <LimeRing />
-          <AgentIcon style={{ width: 22, height: 22 }} />
-          <span className="text-base font-medium">{t("agent.title")}</span>
-        </Button>
         {slots.accountMenu({ openShortcuts })}
       </div>
       {/* 快捷键面板固定在右上角头像按钮下方，高度延伸至画布底部附近，仅关闭按钮可关闭。 */}

@@ -1,8 +1,8 @@
 /**
- * 画布 operations 同步契约（specs/canvas/canvas-operations-convergence.md）。
+ * 画布文档补丁操作同步契约（specs/canvas/canvas-agent-architecture.md 规则 4.6 / 4.7）。
  *
- * 前后端共用：操作类型、顶层字段白名单、请求上限、回执保留期与目标值收敛应用语义。
- * 服务端 zod schema 与客户端 diff 都以此为准，不各自维护常量或第二套应用语义。
+ * 前后端共用：目标值文档补丁操作、顶层字段白名单、请求上限、回执保留期与
+ * 幂等应用语义；旧 shared/canvas-operations.ts 已被本文件取代。
  */
 import { CANVAS_NODE_TYPES, materializeCanvasDocumentDefaults } from "./canvas-document";
 
@@ -56,6 +56,10 @@ export interface CanvasOperationsRequest {
   mutationId: string;
   /** 编辑权租约令牌（SSE 握手签发；重放时使用当前会话租约）。 */
   lease: number;
+  /** 文档基线 revision（服务端保存 / 并发校验）。 */
+  baseRevision: number;
+  /** 客户端基线快照哈希（Agent 读写与保存共用的快照令牌）。 */
+  snapshotHash: string;
   operations: CanvasOperation[];
 }
 

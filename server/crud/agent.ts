@@ -60,6 +60,33 @@ export async function getSession(id: number, userId: string) {
   return session ? deserializeSession(session) : null;
 }
 
+export async function setSessionGenerationMode(
+  id: number,
+  userId: string,
+  mode: "manual" | "auto" | null,
+) {
+  const result = await prisma.agentSession.updateMany({
+    where: { id, userId },
+    data: { agentGenerationMode: mode },
+  });
+  return result.count === 1;
+}
+
+export async function getUserGenerationMode(userId: string): Promise<"manual" | "auto"> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { agentGenerationMode: true },
+  });
+  return user?.agentGenerationMode === "auto" ? "auto" : "manual";
+}
+
+export async function setUserGenerationMode(userId: string, mode: "manual" | "auto") {
+  await prisma.user.update({
+    where: { id: userId },
+    data: { agentGenerationMode: mode },
+  });
+}
+
 export async function renameSession(id: number, userId: string, title: string) {
   const session = await prisma.agentSession.updateMany({
     where: { id, userId },
@@ -87,7 +114,10 @@ export async function createMessage(data: {
   sessionId: number;
   role: AgentRole;
   content: string;
+  reasoning?: string;
   refImages?: string[];
+  refVideos?: string[];
+  refAudios?: string[];
   toolCallId?: string | null;
   toolName?: string | null;
   /** assistant 消息携带的工具调用，JSON 持久化 */
@@ -98,7 +128,10 @@ export async function createMessage(data: {
       sessionId: data.sessionId,
       role: data.role,
       content: data.content,
+      reasoning: data.reasoning?.trim() ? data.reasoning : null,
       refImages: data.refImages?.length ? stringifyJson(data.refImages) : null,
+      refVideos: data.refVideos?.length ? stringifyJson(data.refVideos) : null,
+      refAudios: data.refAudios?.length ? stringifyJson(data.refAudios) : null,
       toolCallId: data.toolCallId ?? null,
       toolName: data.toolName ?? null,
       toolCalls: data.toolCalls?.length ? stringifyJson(data.toolCalls) : null,
@@ -127,6 +160,8 @@ function deserializeMessage(message: AgentMessage) {
   return {
     ...message,
     refImages: parseJsonArray(message.refImages),
+    refVideos: parseJsonArray(message.refVideos),
+    refAudios: parseJsonArray(message.refAudios),
     toolCalls: parseJsonObjectArray<PersistedToolCall>(message.toolCalls),
   };
 }

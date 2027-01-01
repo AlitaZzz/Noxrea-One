@@ -1,7 +1,4 @@
-/**
- * Agent 对话用的 Markdown 渲染容器。
- * 经 sanitize 白名单放宽后允许有限 HTML（表格 / details / 带内联样式等）。
- */
+/** Agent 消息 Markdown 渲染（受控渲染 + rehype-sanitize 白名单，禁止未清洗 HTML）。 */
 "use client";
 
 import type { Schema } from "hast-util-sanitize";
@@ -11,7 +8,6 @@ import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
 
-/** 允许 AI 输出中嵌入的 HTML 标签与属性，在 defaultSchema 基础上放宽 */
 const sanitizeSchema: Schema = {
   ...defaultSchema,
   attributes: {
@@ -32,17 +28,12 @@ const sanitizeSchema: Schema = {
   ],
 };
 
-const Markdown = memo(function Markdown({ children }: { children: string }) {
+export const AgentMarkdown = memo(function AgentMarkdown({ children }: { children: string }) {
   return (
-    <div className="cortex-markdown">
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        rehypePlugins={[rehypeRaw, [rehypeSanitize, sanitizeSchema]]}
-      >
+    <div className="typeset typeset-chat">
+      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw, [rehypeSanitize, sanitizeSchema]]}>
         {children}
       </ReactMarkdown>
     </div>
   );
 });
-
-export default Markdown;

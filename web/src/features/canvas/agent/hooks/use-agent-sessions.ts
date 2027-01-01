@@ -147,12 +147,14 @@ export function useAgentSessions(opts: {
           // 零 delta 且工具参数无有效 text 时 content 落空串（行本身必须存在，
           // tool_call/result 才能配对续轮），实时流中它只是瞬时占位，历史加载
           // 进入 UI 则会在新一轮流式期间渲染成幽灵「思考中…」气泡
-          if (m.role === "assistant" && !content && visibleToolCalls.length === 0) return [];
+          const reasoning = typeof m.reasoning === "string" && m.reasoning ? m.reasoning : undefined;
+          if (m.role === "assistant" && !content && visibleToolCalls.length === 0 && !reasoning) return [];
 
           const msg: ChatMessage = {
             id: crypto.randomUUID(),
             role: m.role as ChatRole,
             content,
+            ...(reasoning ? { reasoning } : {}),
           };
           if (m.toolCallId) msg.toolCallId = m.toolCallId;
           if (m.role === "assistant" && visibleToolCalls.length > 0) {
@@ -244,24 +246,26 @@ export function useAgentSessions(opts: {
     [gate, message, newChat, opts.projectId]
   );
 
-  /** 重命名当前会话 */
+  /** 重命名会话；缺省重命名当前会话，也可指定历史会话 id */
   const renameChat = useCallback(
-    async (title: string) => {
-      if (!chatId) return;
+    async (title: string, sessionId?: number) => {
+      const targetId = sessionId ?? chatId;
+      if (!targetId) return;
       const projectId = opts.projectId;
       // 快照发起时的身份世代：await 返回后世代未变（期间无切会话 / 切项目 /
-      // 新对话 / 创建成功）才允许改写标题——迟到响应绝不写进已切换的当前会话
+      // 新对话 / 创建成功）才允许改写当前会话标题——迟到响应绝不写进已切换的当前会话
       const gen = gate.generation;
-      const renamedId = chatId;
+      const renamedCurrent = gate.current?.id === targetId;
       const nextTitle = truncateUtf16(title.trim(), AGENT_SESSION_TITLE_MAX_LENGTH);
       if (!nextTitle) return;
       try {
-        await agentApi.renameSession(renamedId, nextTitle, projectId);
-        if (projectId !== projectIdRef.current || !gate.isCurrent(gen)) return;
-        setChatTitle(nextTitle);
+        await agentApi.renameSession(targetId, nextTitle, projectId);
+        if (projectId !== projectIdRef.current) return;
+        setSessions((prev) => prev.map((s) => (s.id === targetId ? { ...s, title: nextTitle } : s)));
+        if (renamedCurrent && gate.isCurrent(gen)) setChatTitle(nextTitle);
       } catch (e) {
-        // 世代已变或项目已切的失败静默：用户早已切走，报错提示只是噪音（与 loadHistory 同语义）
-        if (projectId !== projectIdRef.current || !gate.isCurrent(gen)) return;
+        if (projectId !== projectIdRef.current) return;
+        if (renamedCurrent && !gate.isCurrent(gen)) return;
         message.error(agentError(e, i18n.t("agent.renameFailed")));
       }
     },

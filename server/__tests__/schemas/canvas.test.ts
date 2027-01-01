@@ -30,6 +30,8 @@ describe("operations 保存请求契约", () => {
   const base = {
     mutationId: "mutation-0001",
     lease: 42,
+    baseRevision: 3,
+    snapshotHash: "snap-abc",
     operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "a", value: "x" }] }],
   };
 
@@ -63,10 +65,10 @@ describe("operations 保存请求契约", () => {
     expect(parseOperationsRequest({ ...base, operations: Array.from({ length: 501 }, () => base.operations[0]) }).success).toBe(false);
     expect(parseOperationsRequest({ ...base, mutationId: "short" }).success).toBe(false);
     expect(parseOperationsRequest({ ...base, mutationId: "m".repeat(129) }).success).toBe(false);
-    // 旧全局 baseRevision 已移除，出现在信封中即严格拒绝
-    expect(parseOperationsRequest({ ...base, baseRevision: 3 }).success).toBe(false);
+    expect(parseOperationsRequest({ ...base, baseRevision: -1 }).success).toBe(false);
+    expect(parseOperationsRequest({ ...base, snapshotHash: "" }).success).toBe(false);
     expect(parseOperationsRequest({ ...base, lease: 0 }).success).toBe(false);
-    const withoutLease = { mutationId: base.mutationId, operations: base.operations };
+    const withoutLease = { mutationId: base.mutationId, baseRevision: base.baseRevision, snapshotHash: base.snapshotHash, operations: base.operations };
     expect(parseOperationsRequest(withoutLease).success).toBe(false);
     expect(parseOperationsRequest({ ...base, extra: 1 }).success).toBe(false);
     expect(parseOperationsRequest({ ...base, operations: [{ type: "unknown" }] }).success).toBe(false);

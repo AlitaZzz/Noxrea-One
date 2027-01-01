@@ -4,7 +4,7 @@
  *
  * 编辑权租约、回执幂等、逐操作目标值收敛与引用账本编排属于跨聚合用例：
  * - 行读写只经 `crud/canvas` 的事务内原语，不直接访问 `tx.canvasProject.*`；
- * - operations 应用只经 `@leosa/shared/canvas-operations` 纯函数；
+ * - operations 应用只经 `@leosa/shared/canvas-document-ops` 纯函数；
  * - 内容写事务先对项目行加 `FOR UPDATE` 行锁，跨实例串行化；
  * - 只有内容实际变化才写项目行、递增 revision、更新摘要列与引用账本；
  * - 回执与内容写在同一事务内创建（全部操作已满足时只创建回执，revision 不变）。
@@ -19,7 +19,7 @@ import {
   type CanvasFieldConflictDetail,
   type CanvasOperationsRequest,
   type CanvasOperationsResponse,
-} from "@leosa/shared/canvas-operations";
+} from "@leosa/shared/canvas-document-ops";
 import { canonicalizeCanvasDocument } from "@leosa/shared/canvas-document";
 import type { DbTx } from "@server/core/database/transaction";
 import { withUserWriteTx } from "@server/crud/user-write-lock";
@@ -35,6 +35,7 @@ import {
   type ProjectWriteRow,
 } from "@server/crud/canvas";
 import { replaceSourceFileRefsTx, replaceSourceFileRefTx } from "@server/crud/file-ref-ledger";
+import { canvasSnapshotHash } from "@leosa/shared/canvas-snapshot";
 import { canvasOperationsDigest } from "@server/utils/canvas-operations";
 import { extractHashCountsFromCanvas, hashCountsEqual } from "@server/utils/canvas-hashes";
 import { isCurrentLease, withProjectGate } from "@server/services/canvas/editor-lease";
@@ -60,6 +61,13 @@ export class CanvasCoverKeyError extends Error {
 export class CanvasLeaseLostError extends Error {
   constructor(readonly currentRevision: number | null) {
     super("canvas editor lease lost");
+  }
+}
+
+/** 客户端基线 revision / snapshotHash 已过期：画布在客户端读取后被修改。 */
+export class CanvasSnapshotStaleError extends Error {
+  constructor(readonly currentRevision: number, readonly currentSnapshotHash: string) {
+    super("canvas snapshot stale");
   }
 }
 
@@ -169,7 +177,7 @@ export async function applyCanvasProjectOperations(
     if (!isCurrentLease(id, input.lease)) {
       throw await leaseLostError(id, userId);
     }
-    const digest = canvasOperationsDigest(input.operations);
+    const digest = canvasOperationsDigest(input);
     return withUserWriteTx(userId, async (tx) => {
       const row = await lockProjectRowForContentWriteTx(tx, id, userId);
       if (!row) return null;
@@ -189,6 +197,9 @@ export async function applyCanvasProjectOperations(
           "stored canvas document is invalid",
         );
       }
+      const currentSnapshotHash = canvasSnapshotHash(canonicalStored);
+      const envelopeStale =
+        input.baseRevision !== row.revision || input.snapshotHash !== currentSnapshotHash;
       // 克隆后应用：canonicalStored 已补齐默认值并与客户端基线同构；但 set_field.before
       // 省略的语义取决于「原始存储文档是否缺少该键」，故应用输入先删去原始缺失的顶层键，
       // 让共享 apply 捕获 missingTopFields 后再补齐默认值。应用结果再归一化，保证落库
@@ -202,9 +213,14 @@ export async function applyCanvasProjectOperations(
         result = applyCanvasOperations(applyInput, input.operations);
       } catch (error) {
         if (error instanceof CanvasOperationRejectedError && error.reason === "canvas.field_conflict") {
+          if (envelopeStale) throw new CanvasSnapshotStaleError(row.revision, currentSnapshotHash);
           throw new CanvasFieldConflictError(row.revision, error.detail ?? {});
         }
         throw error;
+      }
+      // 快照过期且操作会实际改写文档：拒绝，避免旧基线覆盖；若全部操作已满足（幂等重放）则放行 no-op。
+      if (envelopeStale && result.changed) {
+        throw new CanvasSnapshotStaleError(row.revision, currentSnapshotHash);
       }
       // 写入后的文档必须仍可被客户端加载（与握手 / 本地记录解析同一信任边界）
       const canonicalResult = canonicalizeCanvasDocument(result.document);

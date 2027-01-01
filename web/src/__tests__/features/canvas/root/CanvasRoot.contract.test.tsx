@@ -19,7 +19,7 @@ vi.mock("@/features/canvas/root/CanvasSurface", async () => {
   const { memo } = await import("react");
   return { default: memo(mocks.surface) };
 });
-vi.mock("@/features/canvas/agent/components/AgentDrawer", () => ({ default: () => null }));
+vi.mock("@/features/canvas/agent/components/AgentPanel", () => ({ default: () => null }));
 vi.mock("@/features/canvas/agent/Runtime", () => ({ default: () => null }));
 vi.mock("@/features/canvas/explorer/CanvasExplorer", () => ({ default: () => null }));
 vi.mock("@/features/canvas/shared/CanvasMediaLoadingProvider", () => ({

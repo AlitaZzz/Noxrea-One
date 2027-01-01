@@ -4,7 +4,7 @@
  * 按创建时间分批删除超过 7 天的回执（`CANVAS_MUTATION_RECEIPT_TTL_MS`）；
  * 只清理回执表，不触碰画布内容与其他数据。
  */
-import { CANVAS_MUTATION_RECEIPT_TTL_MS } from "@leosa/shared/canvas-operations";
+import { CANVAS_MUTATION_RECEIPT_TTL_MS } from "@leosa/shared/canvas-document-ops";
 import { prisma } from "@server/core/database/client";
 import { logEvent } from "@server/core/logger/utils";
 

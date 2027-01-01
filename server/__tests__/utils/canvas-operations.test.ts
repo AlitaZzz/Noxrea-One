@@ -3,7 +3,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { applyCanvasOperations, type CanvasOperation } from "@leosa/shared/canvas-operations";
+import { applyCanvasOperations, type CanvasOperation } from "@leosa/shared/canvas-document-ops";
 import { canvasOperationsDigest } from "@server/utils/canvas-operations";
 
 function doc() {
@@ -415,13 +415,20 @@ describe("canvasOperationsDigest", () => {
     const operations: CanvasOperation[] = [
       { type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "a", value: "x" }] },
     ];
-    const a = canvasOperationsDigest(operations);
-    const b = canvasOperationsDigest([
-      { type: "patch_node", set: [{ value: "x", before: "a", path: ["data", "label"] }], id: "n1" } as never,
-    ]);
-    const d = canvasOperationsDigest([
-      { type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "a", value: "y" }] },
-    ]);
+    const envelope = { baseRevision: 1, snapshotHash: "abc", operations };
+    const a = canvasOperationsDigest(envelope);
+    const b = canvasOperationsDigest({
+      ...envelope,
+      operations: [
+        { type: "patch_node", set: [{ value: "x", before: "a", path: ["data", "label"] }], id: "n1" } as never,
+      ],
+    });
+    const d = canvasOperationsDigest({
+      ...envelope,
+      operations: [
+        { type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "a", value: "y" }] },
+      ],
+    });
     expect(a).toMatch(/^[0-9a-f]{64}$/);
     expect(a).toBe(b);
     expect(a).not.toBe(d);

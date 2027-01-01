@@ -25,11 +25,12 @@ import {
   CanvasLeaseLostError,
   CanvasCoverKeyError,
   CanvasMutationIdReusedError,
+  CanvasSnapshotStaleError,
 } from "@server/services/canvas/project-write";
 import {
   CanvasOperationRejectedError,
   type CanvasOperationsRequest,
-} from "@leosa/shared/canvas-operations";
+} from "@leosa/shared/canvas-document-ops";
 import { ok, failCode } from "@server/core/response";
 import type { ErrorCtx } from "@leosa/shared";
 import { logEvent } from "@server/core/logger/utils";
@@ -192,6 +193,8 @@ router.patch("/api/canvas/projects/:id/operations", async (c) => {
     const result = await applyCanvasProjectOperations(id, auth.user.id, {
       mutationId: envelope.data.mutationId,
       lease: envelope.data.lease,
+      baseRevision: envelope.data.baseRevision,
+      snapshotHash: envelope.data.snapshotHash,
       operations: parsedOperations.data,
     } satisfies CanvasOperationsRequest);
     if (!result) return failCode(404, "canvas.project_not_found");
@@ -210,6 +213,12 @@ router.patch("/api/canvas/projects/:id/operations", async (c) => {
       if (error.detail.path !== undefined) ctx.path = error.detail.path;
       if (error.detail.field !== undefined) ctx.field = error.detail.field;
       return failCode(409, "canvas.field_conflict", ctx);
+    }
+    if (error instanceof CanvasSnapshotStaleError) {
+      return failCode(409, "canvas.snapshot_stale", {
+        revision: error.currentRevision,
+        snapshotHash: error.currentSnapshotHash,
+      } as ErrorCtx);
     }
     if (error instanceof CanvasMutationIdReusedError) {
       return failCode(409, "canvas.mutation_id_reused");

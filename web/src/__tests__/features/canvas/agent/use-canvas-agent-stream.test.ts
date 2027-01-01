@@ -32,6 +32,7 @@ vi.mock("@/features/canvas/agent/api", () => ({
 }));
 
 import { useCanvasAgentStream } from "@/features/canvas/agent/hooks/use-canvas-agent-stream";
+import { getCanvasSnapshotHash } from "@/features/canvas/commands/snapshot";
 import i18n from "@/lib/i18n/config";
 
 const encoder = new TextEncoder();
@@ -123,6 +124,32 @@ describe("useCanvasAgentStream", () => {
     expect(last?.content).not.toContain("raw boom");
   });
 
+  it("服务端内部续轮后保留先前的服务端工具调用用于实时展示", async () => {
+    mocks.createSession.mockResolvedValue({ id: 7, title: "hi" });
+    mocks.streamAgent.mockResolvedValue(
+      sseResponse([
+        `event: tool_call\ndata: ${JSON.stringify({ id: "s1", name: "media_get_task", args: JSON.stringify({ intent: "查看任务", taskId: "t1" }), label: "查询生成任务", execute: "server", kind: "read" })}\n\n`,
+        `event: tool_result\ndata: ${JSON.stringify({ toolCallId: "s1", result: JSON.stringify({ taskId: "t1", status: "completed" }) })}\n\n`,
+        `event: tool_call\ndata: ${JSON.stringify({ id: "c2", name: "message_user", args: JSON.stringify({ intent: "总结", text: "已完成" }), label: "回复用户", execute: "client", kind: "control" })}\n\n`,
+        ...doneFrame([
+          { id: "c2", name: "message_user", args: JSON.stringify({ intent: "总结", text: "已完成" }), label: "回复用户", execute: "client", kind: "control" },
+        ]),
+      ]),
+    );
+    mocks.submitToolResults.mockResolvedValue(sseResponse(doneFrame([])));
+
+    const { result } = renderHook(() => useCanvasAgentStream("model-x", "opt-x"), { wrapper: TestFeedbackProvider });
+    await act(async () => {
+      await result.current.sendChat("查看任务");
+    });
+    await waitFor(() => expect(result.current.isStreaming).toBe(false));
+
+    const assistant = result.current.messages.find((m) => m.role === "assistant" && m.content === "已完成");
+    expect(assistant?.toolCalls?.map((call) => call.id)).toEqual(["s1", "c2"]);
+    expect(assistant?.toolCalls?.[0]).toMatchObject({ execute: "server", kind: "read" });
+    expect(result.current.messages.some((m) => m.role === "tool" && m.toolCallId === "s1")).toBe(true);
+  });
+
   it("message_user 回复提升 + 结果回传后循环终止（T17 前端落地）", async () => {
     mocks.createSession.mockResolvedValue({ id: 7, title: "hi" });
     mocks.streamAgent.mockResolvedValue(
@@ -166,7 +193,7 @@ describe("useCanvasAgentStream", () => {
     mocks.createSession.mockResolvedValue({ id: 7, title: "hi" });
     mocks.streamAgent.mockResolvedValueOnce(
       sseResponse(doneFrame([
-        { id: "c1", name: "connect_nodes", args: JSON.stringify({ edges: [{ source: "s1", target: "s2" }] }) },
+        { id: "c1", name: "canvas_apply_ops", args: JSON.stringify({ snapshotHash: getCanvasSnapshotHash(), ops: [{ op: "connect_nodes", fromNodeId: "s1", toNodeId: "s2" }] }) },
       ])),
     );
     mocks.submitToolResults.mockResolvedValueOnce(sseResponse(doneFrame([])));
@@ -183,52 +210,6 @@ describe("useCanvasAgentStream", () => {
     useCanvasStore.setState({ nodes: [], edges: [] });
   });
 
-  it("同轮含确认类工具且等待确认期间停止：已执行自动工具的保存意图在停止前立即触发", async () => {
-    const { useCanvasStore } = await import("@/features/canvas/stores/canvas-store");
-    const { saveManager } = await import("@/features/canvas/persistence/save-manager");
-    const node = (id: string) => ({
-      id,
-      type: "text-node",
-      position: { x: 0, y: 0 },
-      data: { label: id, content: "", plainText: "" },
-    });
-    useCanvasStore.setState({ nodes: [node("s1"), node("s2")] as never, edges: [] });
-    const dirtySpy = vi.spyOn(saveManager, "markDirtyImmediate").mockImplementation(() => {});
-
-    mocks.createSession.mockResolvedValue({ id: 7, title: "hi" });
-    const stream = controllableSse();
-    const pending = deferred<Response>();
-    mocks.streamAgent.mockReturnValueOnce(pending.promise);
-
-    const { result } = renderHook(() => useCanvasAgentStream("model-x", "opt-x"), { wrapper: TestFeedbackProvider });
-    await act(async () => {
-      void result.current.sendChat("连线并删除");
-    });
-    await act(async () => {
-      pending.resolve(stream.response);
-    });
-    await act(async () => {
-      stream.send(doneFrame([
-        { id: "c1", name: "connect_nodes", args: JSON.stringify({ edges: [{ source: "s1", target: "s2" }] }) },
-        { id: "c2", name: "delete_nodes", args: JSON.stringify({ nodeIds: ["s2"] }) },
-      ])[0]);
-      stream.close();
-    });
-    await waitFor(() => expect(result.current.pendingConfirm).not.toBeNull());
-
-    // 自动工具执行后立即触发（不等待确认结果）
-    expect(dirtySpy).toHaveBeenCalledTimes(1);
-    expect(mocks.submitToolResults).not.toHaveBeenCalled();
-
-    act(() => result.current.stopStream());
-    await waitFor(() => expect(result.current.isStreaming).toBe(false));
-    expect(dirtySpy).toHaveBeenCalledTimes(1);
-    expect(mocks.submitToolResults).not.toHaveBeenCalled();
-    expect(useCanvasStore.getState().edges.some((e) => e.source === "s1" && e.target === "s2")).toBe(true);
-
-    dirtySpy.mockRestore();
-    useCanvasStore.setState({ nodes: [], edges: [] });
-  });
 });
 
 /**
@@ -344,6 +325,38 @@ describe("useCanvasAgentStream 回合世代隔离（AGENT-06）", () => {
     expect(result.current.messages.some((m) => m.content?.includes("⚠"))).toBe(false);
     expect(result.current.isStreaming).toBe(true);
     expect(result.current.messages.some((m) => m.role === "assistant" && !m.content)).toBe(true);
+
+    const b = controllableSse();
+    await act(async () => {
+      defs[1].resolve(b.response);
+    });
+    await act(async () => {
+      b.send(deltaFrame("B 完成"));
+      b.close();
+    });
+    await waitFor(() => expect(result.current.isStreaming).toBe(false));
+    expect(result.current.messages.some((m) => m.content === "B 完成")).toBe(true);
+  });
+
+  it("场景B''：A 失格后迟到的 tool_result 不得追加到 B 的对话", async () => {
+    mocks.createSession.mockResolvedValue({ id: 7, title: "hi" });
+    const defs = mockDeferredStreams(mocks.streamAgent);
+    const { result } = renderHook(() => useCanvasAgentStream("model-x", "opt-x"), { wrapper: TestFeedbackProvider });
+
+    const a = controllableSse();
+    await startTurnAwaitingStream(result, "A");
+    await act(async () => {
+      defs[0].resolve(a.response);
+    });
+
+    act(() => result.current.stopStream());
+    await startTurnAwaitingStream(result, "B");
+
+    await act(async () => {
+      a.send(`event: tool_result\ndata: ${JSON.stringify({ toolCallId: "late", result: "stale" })}\n\n`);
+    });
+    expect(result.current.messages.some((m) => m.role === "tool" && m.toolCallId === "late")).toBe(false);
+    expect(result.current.isStreaming).toBe(true);
 
     const b = controllableSse();
     await act(async () => {
@@ -525,5 +538,87 @@ describe("会话自动标题共享规则", () => {
     await waitFor(() => expect(result.current.isStreaming).toBe(false));
 
     expect(mocks.createSession).toHaveBeenCalledWith("a".repeat(29), undefined);
+  });
+});
+
+describe("只读缓存与读取收敛", () => {
+  it("同一回合重复读取相同参数返回 cacheReplay，不重复执行", async () => {
+    mocks.createSession.mockResolvedValue({ id: 7, title: "hi" });
+    const readCall = {
+      id: "r1", name: "canvas_get_state", kind: "read",
+      args: JSON.stringify({ intent: "读取画布当前状态" }),
+    };
+    mocks.streamAgent.mockResolvedValue(sseResponse(doneFrame([readCall])));
+    mocks.submitToolResults
+      .mockResolvedValueOnce(sseResponse(doneFrame([{ ...readCall, id: "r2" }])))
+      .mockResolvedValueOnce(sseResponse(doneFrame([])));
+
+    const { result } = renderHook(() => useCanvasAgentStream("model-x", "opt-x"), { wrapper: TestFeedbackProvider });
+    await act(async () => { await result.current.sendChat("看看画布"); });
+    await waitFor(() => expect(result.current.isStreaming).toBe(false));
+
+    expect(mocks.submitToolResults).toHaveBeenCalledTimes(2);
+    const secondResults = (mocks.submitToolResults.mock.calls[1]![0] as {
+      results: Array<{ toolCallId: string; result: string }>;
+    }).results;
+    expect(secondResults[0]!.toolCallId).toBe("r2");
+    expect(secondResults[0]!.result).toContain("cacheReplay");
+  });
+});
+
+describe("思维链流式事件", () => {
+  it("reasoning 增量写入 assistant 消息并随正文保留", async () => {
+    mocks.createSession.mockResolvedValue({ id: 7, title: "hi" });
+    mocks.streamAgent.mockResolvedValue(sseResponse([
+      `event: reasoning\ndata: ${JSON.stringify({ delta: "先分析" })}\n\n`,
+      `event: reasoning\ndata: ${JSON.stringify({ delta: "再回答" })}\n\n`,
+      deltaFrame("答案"),
+      ...doneFrame([]),
+    ]));
+
+    const { result } = renderHook(() => useCanvasAgentStream("model-x", "opt-x"), { wrapper: TestFeedbackProvider });
+    await act(async () => { await result.current.sendChat("问题"); });
+    await waitFor(() => expect(result.current.isStreaming).toBe(false));
+    const assistant = result.current.messages.find((m) => m.role === "assistant");
+    expect(assistant?.reasoning).toBe("先分析再回答");
+    expect(assistant?.content).toBe("答案");
+  });
+});
+
+describe("思维链占位保留", () => {
+  it("只有思维链没有正文时，完成后仍保留 assistant 思维链消息", async () => {
+    mocks.createSession.mockResolvedValue({ id: 7, title: "hi" });
+    mocks.streamAgent.mockResolvedValue(sseResponse([
+      `event: reasoning\ndata: ${JSON.stringify({ delta: "只有思考" })}\n\n`,
+      ...doneFrame([]),
+    ]));
+
+    const { result } = renderHook(() => useCanvasAgentStream("model-x", "opt-x"), { wrapper: TestFeedbackProvider });
+    await act(async () => { await result.current.sendChat("问题"); });
+    await waitFor(() => expect(result.current.isStreaming).toBe(false));
+    const assistant = result.current.messages.find((m) => m.role === "assistant");
+    expect(assistant?.reasoning).toBe("只有思考");
+    expect(assistant?.content).toBe("");
+  });
+});
+
+describe("ask_user 等待期间停止", () => {
+  it("停止后失格回合不再回传工具结果或继续续轮", async () => {
+    mocks.createSession.mockResolvedValue({ id: 7, title: "hi" });
+    mocks.streamAgent.mockResolvedValue(sseResponse(doneFrame([
+      { id: "q1", name: "ask_user", kind: "control", args: JSON.stringify({ intent: "询问", question: "选哪个？", options: [{ id: "a", label: "A" }] }) },
+    ])));
+
+    const { result } = renderHook(() => useCanvasAgentStream("model-x", "opt-x"), { wrapper: TestFeedbackProvider });
+    let sending!: Promise<void>;
+    await act(async () => {
+      sending = result.current.sendChat("问题");
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(result.current.pendingQuestion).not.toBeNull());
+    act(() => result.current.stopStream());
+    await act(async () => { await sending; });
+    expect(mocks.submitToolResults).not.toHaveBeenCalled();
+    expect(result.current.isStreaming).toBe(false);
   });
 });

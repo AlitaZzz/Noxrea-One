@@ -86,7 +86,7 @@
 - 新增本地偏好模块与纯过滤函数；偏好状态可由小型外部 store / hook 提供，`CanvasSurface` 与控件共享，避免把视图偏好写入文档 store。
 - `CanvasSurface` 在投影后的边集合上应用可见性过滤，再交给 `projectFlowEdges` 与 React Flow；`selectedEdgeIds` 原样参与过滤与投影。隐藏模式下 `useCanvasRendering` 的边投影可继续运行，过滤只决定最终渲染 / 命中集合。
 - 悬停节点状态仅服务过滤，避免隐藏模式关闭时产生额外整画布重渲染；节点删除 / 项目切换时清理悬停 id。
-- 不修改 `shared/canvas-document.ts`、`shared/canvas-operations.ts`、服务端 project-write、保存管理器或数据库；不新增迁移。
+- 不修改 `shared/canvas-document.ts`、`shared/canvas-document-ops.ts`、服务端 project-write、保存管理器或数据库；不新增迁移。
 - 测试：偏好读写与异常回退、可见性纯函数（默认 / 隐藏 / 悬停 / 选中 / 活动编辑 / 已选连线）、控件 pressed 与文案、自定义工具栏注册、CanvasSurface 过滤接线回归。
 
 ## 异常与边界

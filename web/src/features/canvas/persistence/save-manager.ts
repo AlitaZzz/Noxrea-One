@@ -28,7 +28,8 @@ import {
   type CanvasOperation,
   type CanvasOperationsRequest,
   type CanvasOperationsResponse,
-} from "@leosa/shared/canvas-operations";
+} from "@leosa/shared/canvas-document-ops";
+import { canvasSnapshotHash } from "@leosa/shared/canvas-snapshot";
 
 import { getProjectRevision, runProjectWrite, updateProjectRevision } from "@/entities/project";
 import { parseErrorBody } from "@/lib/api/error-message";
@@ -197,6 +198,8 @@ function isValidPendingShape(value: unknown): value is CanvasSavePendingBatch {
   ) {
     return false;
   }
+  if (typeof pending.baseRevision !== "number" || !Number.isInteger(pending.baseRevision) || pending.baseRevision < 0) return false;
+  if (typeof pending.snapshotHash !== "string" || pending.snapshotHash.length === 0) return false;
   if (typeof pending.createdAt !== "number" || !Number.isFinite(pending.createdAt)) return false;
   if (
     !Array.isArray(pending.operations) ||
@@ -1097,6 +1100,8 @@ class SaveManager {
       batch = {
         version: CANVAS_SAVE_PENDING_VERSION,
         mutationId: createMutationId(),
+        baseRevision: this.baselineRevision,
+        snapshotHash: canvasSnapshotHash(this.baselineDocument),
         operations: firstBatch,
         snapshot,
         createdAt: Date.now(),
@@ -1114,6 +1119,8 @@ class SaveManager {
     const request: CanvasOperationsRequest = {
       mutationId: batch.mutationId,
       lease,
+      baseRevision: batch.baseRevision,
+      snapshotHash: batch.snapshotHash,
       operations: batch.operations,
     };
     const body = JSON.stringify(request);

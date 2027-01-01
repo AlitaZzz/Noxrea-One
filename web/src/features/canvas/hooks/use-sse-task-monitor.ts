@@ -23,7 +23,7 @@ import {
   finishRetryableFailurePreGenSnapshot,
   popPreGenSnapshot,
   preGenHistoryOrigin,
-} from "@/features/canvas/panels/use-generation-submit";
+} from "@/features/canvas/shared/pre-gen-history";
 import { resolveTaskError } from "@/features/canvas/shared/task-error";
 import { textToTiptapHtml } from "@/features/canvas/shared/text-to-html";
 import { getCanvasProjectId, useCanvasStore } from "@/features/canvas/stores/canvas-store";

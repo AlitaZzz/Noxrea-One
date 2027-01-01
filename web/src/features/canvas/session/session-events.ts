@@ -9,7 +9,7 @@
 import { toProjectSummary, updateProjectRevision, upsertProjectSummary } from "@/entities/project";
 import { runSuppressed } from "@/features/canvas/agent/user-action-tracker";
 import { cancelTidyAnimation } from "@/features/canvas/hooks/use-tidy-animation";
-import { clearPreGenSnapshots } from "@/features/canvas/panels/use-generation-submit";
+import { clearPreGenSnapshots } from "@/features/canvas/shared/pre-gen-history";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { resetHistoryRecorder } from "@/features/canvas/stores/history-recorder";
 import { useHistoryStore } from "@/features/canvas/stores/history-store";

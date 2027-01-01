@@ -1,7 +1,7 @@
 /**
  * groupSections 分组规则测试：
  * - user 开新回合；assistant 带工具调用 → round；纯文字 → texts
- * - tool 按 toolCallId 归 round；system → confirmResult
+ * - tool 按 toolCallId 归 round
  * - 旧消息（无 turnId）独立回合；message_user 调用不渲染操作行
  */
 import { describe, expect, it } from "vitest";
@@ -61,15 +61,6 @@ describe("groupSections", () => {
     expect(sections[0].rounds[1].results.get("c2")?.failed).toBe(true);
   });
 
-  it("system 消息写入 confirmResult", () => {
-    const messages: ChatMessage[] = [
-      user("u1", "删掉", "t1"),
-      { id: "s1", role: "system", content: "", turnId: "t1", confirmResult: { approved: true, executedCount: 2, skippedCount: 1 } },
-    ];
-    const sections = groupSections(messages);
-    expect(sections[0].confirmResult?.approved).toBe(true);
-    expect(sections[0].confirmResult?.executedCount).toBe(2);
-  });
 
   it("message_user 调用不出现在操作行里", () => {
     const messages: ChatMessage[] = [

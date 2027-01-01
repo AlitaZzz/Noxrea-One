@@ -13,7 +13,7 @@ import { AGENT_SESSION_TITLE_MAX_LENGTH, deriveAgentSessionTitle } from "@leosa/
 import { ok, failCode } from "@server/core/response";
 import { createSseResponse } from "@server/http/sse";
 import { agentToolRegistry } from "@server/services/agent/tools/registry";
-import "@server/services/agent/tools/definitions"; // 触发工具注册（副作用）
+import "@server/services/agent/tools/definitions/index"; // 触发工具注册（副作用）
 import { logEvent } from "@server/core/logger/utils";
 import {
   createSession,
@@ -24,12 +24,23 @@ import {
   createMessage,
   listMessages,
   touchSession,
+  setSessionGenerationMode,
+  getUserGenerationMode,
+  setUserGenerationMode,
   type PersistedToolCall,
 } from "@server/crud/agent";
 import { buildAgentMessages, buildCanvasSystem, buildUserActionSystem } from "@server/services/agent/context-builder";
 import type { IncomingMessage, HistoryMessage } from "@server/services/agent/context-builder";
 import { runCompletionStream } from "@server/services/agent/completion";
-import { resolveAgentSelection, type AgentSelection } from "@server/services/platform/catalog";
+import { executeServerTool } from "@server/services/agent/tools/server-executor";
+import { resolveAgentToolScope } from "@server/services/agent/tools/tool-scope";
+import {
+  getAgentToolGroupDefinition,
+  isLoadableAgentToolGroupId,
+  LOAD_TOOL_GROUP_NAME,
+} from "@server/services/agent/tools/tool-groups";
+import { resolveAgentSelection, resolveSubmitTarget, type AgentSelection } from "@server/services/platform/catalog";
+import { TEXT_THINKING_LEVELS, textCapabilitiesSatisfyInput } from "@leosa/shared/channels";
 
 const router = new Hono();
 
@@ -142,6 +153,53 @@ router.delete("/api/agent/sessions/:id", async (c) => {
   return c.json(ok({ ok: true }));
 });
 
+// ── 生成方式（用户默认 + 会话覆盖；服务端解析，客户端不能自授） ──
+
+const generationModeSchema = z.enum(["manual", "auto"]);
+
+router.get("/api/agent/generation-mode", async (c) => {
+  const auth = await authenticateRequest(c.req.raw);
+  if ("error" in auth) return auth.error;
+  const rawSessionId = c.req.query("sessionId");
+  const userMode = await getUserGenerationMode(auth.user.id);
+  if (!rawSessionId) return c.json(ok({ mode: userMode, source: "user" as const }));
+  const sessionId = parsePositiveInt(rawSessionId);
+  if (sessionId === null) return failCode(400, "agent.session_id_required");
+  const session = await getSession(sessionId, auth.user.id);
+  if (!session) return failCode(404, "agent.session_not_found");
+  const override = session.agentGenerationMode === "auto" || session.agentGenerationMode === "manual"
+    ? session.agentGenerationMode
+    : null;
+  return c.json(ok({ mode: override ?? userMode, source: override ? ("session" as const) : ("user" as const) }));
+});
+
+router.put("/api/agent/generation-mode", async (c) => {
+  const auth = await authenticateRequest(c.req.raw);
+  if ("error" in auth) return auth.error;
+  const body = await readJsonBody(c);
+  if (body === INVALID_JSON) return failCode(400, "common.invalid_json");
+  const parsed = z.object({
+    mode: generationModeSchema,
+    sessionId: z.number().int().positive().optional(),
+    reset: z.boolean().optional(),
+  }).safeParse(body);
+  if (!parsed.success) return failCode(422, "common.invalid_request");
+  if (parsed.data.sessionId !== undefined) {
+    const session = await getSession(parsed.data.sessionId, auth.user.id);
+    if (!session) return failCode(404, "agent.session_not_found");
+    const okUpdate = await setSessionGenerationMode(
+      parsed.data.sessionId,
+      auth.user.id,
+      parsed.data.reset ? null : parsed.data.mode,
+    );
+    if (!okUpdate) return failCode(404, "agent.session_not_found");
+    const userMode = await getUserGenerationMode(auth.user.id);
+    return c.json(ok({ mode: parsed.data.reset ? userMode : parsed.data.mode, source: parsed.data.reset ? "user" : "session" }));
+  }
+  await setUserGenerationMode(auth.user.id, parsed.data.mode);
+  return c.json(ok({ mode: parsed.data.mode, source: "user" }));
+});
+
 router.get("/api/agent/sessions/:id/messages", async (c) => {
   const auth = await authenticateRequest(c.req.raw);
   if ("error" in auth) return auth.error;
@@ -171,10 +229,11 @@ async function finishTurn(opts: {
   sessionId: number;
   stage: string;
   text: string;
+  reasoning?: string;
   toolCalls: PersistedToolCall[] | undefined;
   emit: TurnEmit;
 }): Promise<void> {
-  const { sessionId, stage, text, toolCalls, emit } = opts;
+  const { sessionId, stage, text, reasoning, toolCalls, emit } = opts;
   const calls = toolCalls ?? [];
 
   if (calls.length > 0) {
@@ -185,10 +244,18 @@ async function finishTurn(opts: {
       if (!validated.ok) {
         logEvent("agent.tool_validation_failed", { tool: call.name, error: validated.error, args: call.args });
       }
-      return { ...call, args: validated.ok ? validated.data : call.args, label: def?.label ?? call.name };
+      return {
+        ...call,
+        args: validated.ok ? validated.data : call.args,
+        label: def?.label ?? call.name,
+        kind: def?.kind ?? "control",
+      };
     });
     for (const call of enriched) {
-      emit("tool_call", { id: call.id, name: call.name, args: call.args, label: call.label });
+      emit("tool_call", {
+        id: call.id, name: call.name, args: call.args, label: call.label,
+        execute: agentToolRegistry.get(call.name)?.execute ?? "client", kind: call.kind,
+      });
     }
     // 回复型工具是回复本身：把其 text 提升为 assistant 消息 content，
     // 历史会话（UI 与上游）都能看到模型实际说了什么（promoteTextToContent 标志判定）
@@ -199,19 +266,216 @@ async function finishTurn(opts: {
       sessionId,
       role: "assistant",
       content: text || (typeof replyText === "string" ? replyText : "") || "",
+      ...(reasoning ? { reasoning } : {}),
       toolCalls: enriched,
     });
     await touchSession(sessionId);
-    emit("done", { text, toolCalls: enriched });
+    emit("done", {
+      text,
+      toolCalls: enriched.map((call) => ({
+        ...call,
+        execute: agentToolRegistry.get(call.name)?.execute ?? "client",
+      })),
+    });
     return;
   }
 
   // 纯文本轮：空回复不落库，避免历史会话渲染出永远的"思考中…"占位
-  if (text) {
-    await createMessage({ sessionId, role: "assistant", content: text });
+  if (text || reasoning) {
+    await createMessage({ sessionId, role: "assistant", content: text, ...(reasoning ? { reasoning } : {}) });
   }
   await touchSession(sessionId);
   emit("done", { text });
+}
+
+/** 非法参数回执里的工具示例（帮助弱模型按正确字段重试）。 */
+const TOOL_EXAMPLE_ARGS: Record<string, Record<string, unknown>> = {
+  canvas_apply_ops: {
+    intent: "新建哥特女孩图片节点",
+    snapshotHash: "<canvas_get_state.snapshotHash>",
+    ops: [{ op: "add_node", kind: "image", title: "哥特女孩", prompt: "哥特风格女孩，黑色长裙" }],
+  },
+  canvas_get_state: { intent: "读取画布当前状态" },
+  canvas_get_node_detail: { intent: "读取节点内容", nodeIds: ["<node-id>"] },
+  canvas_list_capabilities: { intent: "查看节点能力" },
+  canvas_node_action: { intent: "读取节点文本", nodeId: "<node-id>", action: "text.copy" },
+  canvas_delete_nodes: { intent: "删除节点", snapshotHash: "<snapshotHash>", nodeIds: ["<node-id>"] },
+  canvas_move_node: { intent: "移动节点", snapshotHash: "<snapshotHash>", nodeId: "<node-id>", alignTo: "center" },
+  media_generate: { intent: "提交图片生成", snapshotHash: "<snapshotHash>", nodeId: "<node-id>" },
+  media_get_task: { intent: "查询生成任务", taskId: "<task-id>" },
+  load_tool_group: { intent: "加载高级画布工具组", groups: ["canvas_ops"] },
+  ask_user: { intent: "询问用户", question: "请选择要使用的风格", options: [{ id: "a", label: "选项 A" }] },
+  message_user: { intent: "总结结果", text: "已完成。" },
+};
+
+/** 非法 / 不可见工具调用：返回原因、实际 schema 与可操作建议（未加载组时附带 suggestedGroups）。 */
+function invalidToolArgsResult(name: string, reason: string, suggestedGroups: string[] = []): string {
+  const tool = agentToolRegistry.getOpenAiTool(name) as
+    | { function: { parameters?: unknown } }
+    | null;
+  return JSON.stringify({
+    error: "invalid_tool_arguments",
+    tool: name,
+    message: reason,
+    parameters: tool?.function.parameters ?? null,
+    guidance: suggestedGroups.length > 0
+      ? `本次调用未执行，请先调用 ${LOAD_TOOL_GROUP_NAME} 加载 ${suggestedGroups.join("、")} 后重试`
+      : "本次调用未执行，请按 parameters 修正参数后重试，不要重复提交相同的错误参数",
+    ...(suggestedGroups.length > 0 ? { suggestedGroups } : {}),
+    ...(TOOL_EXAMPLE_ARGS[name] ? { exampleArguments: TOOL_EXAMPLE_ARGS[name] } : {}),
+  });
+}
+
+/** 判断调用不可用的原因；属于未加载工具组的已注册工具返回 suggestedGroups。 */
+function unavailableToolError(name: string, scope: Parameters<typeof agentToolRegistry.isAllowed>[1]): { reason: string; suggestedGroups: string[] } {
+  const def = agentToolRegistry.get(name);
+  if (!def) return { reason: `unknown tool: ${name}`, suggestedGroups: [] };
+  if (agentToolRegistry.isAllowed(name, scope)) return { reason: "该工具在当前上下文不可用", suggestedGroups: [] };
+  const group = getAgentToolGroupDefinition(def.group);
+  if (group && group.loadable && isLoadableAgentToolGroupId(def.group) && !scope.loadedGroups?.includes(def.group)) {
+    const defaultActive = group.defaultActive;
+    if (!defaultActive) {
+      return {
+        reason: `该工具属于未加载的工具组 ${def.group}，请先调用 ${LOAD_TOOL_GROUP_NAME} 加载 ${def.group} 后重试`,
+        suggestedGroups: [def.group],
+      };
+    }
+  }
+  return { reason: "该工具在当前上下文不可用（可能处于只读收敛或未授权）", suggestedGroups: [] };
+}
+
+/**
+ * 执行一轮补全并按策略处理服务端工具与非法参数：
+ * - server 工具在服务端直接执行、落库并回填结果；
+ * - 非法 / 不可见参数不执行，返回带 schema 与示例的结构化错误结果；
+ * - 其余合法客户端调用交给前端适配器。
+ */
+async function runCompletionWithServerTools(opts: {
+  sessionId: number;
+  userId: string;
+  messages: ReturnType<typeof buildAgentMessages>;
+  model: string;
+  optionId: string;
+  toolScope: Parameters<typeof runCompletionStream>[0]["toolScope"];
+  thinkingLevel?: string;
+  canvasSystem?: string | null;
+  userActionSystem?: string | null;
+  signal: AbortSignal;
+  emit: TurnEmit;
+  stage: string;
+  serverRound?: number;
+}): Promise<void> {
+  const { sessionId, userId, messages, model, optionId, toolScope, thinkingLevel, canvasSystem, userActionSystem, signal, emit, stage } = opts;
+  const serverRound = opts.serverRound ?? 0;
+  let reasoning = "";
+  const result = await runCompletionStream({
+    messages,
+    model,
+    optionId,
+    agent: true,
+    toolScope,
+    thinkingLevel,
+    signal,
+    onDelta: (delta: string) => emit("delta", { delta }),
+    onReasoning: (delta: string) => {
+      reasoning += delta;
+      emit("reasoning", { delta });
+    },
+  });
+  if (!result.ok) {
+    emit("error", { error: result.error, ...(result.errorCode ? { errorCode: result.errorCode } : {}) });
+    return;
+  }
+  const calls = result.toolCalls ?? [];
+  const enriched = calls.map((call) => {
+    const def = agentToolRegistry.get(call.name);
+    const allowed = def ? agentToolRegistry.isAllowed(call.name, toolScope!) : false;
+    const unavailable = allowed ? null : unavailableToolError(call.name, toolScope!);
+    const validated = allowed
+      ? agentToolRegistry.validateArgs(call.name, call.args)
+      : { ok: false as const, error: unavailable?.reason ?? `unknown tool: ${call.name}` };
+    return {
+      ...call,
+      rawArgs: call.args,
+      args: validated.ok ? validated.data : call.args,
+      label: def?.label ?? call.name,
+      kind: def?.kind ?? "control",
+      execute: def?.execute ?? "client",
+      validationError: validated.ok ? null : validated.error,
+      suggestedGroups: validated.ok ? [] : (unavailable?.suggestedGroups ?? []),
+    };
+  });
+  const needsServerHandling = enriched.some((call) => call.execute === "server" || call.validationError);
+  if (!needsServerHandling) {
+    await finishTurn({
+      sessionId, stage, text: result.text, reasoning: reasoning || undefined, toolCalls: result.toolCalls, emit,
+    });
+    return;
+  }
+
+  for (const call of enriched) {
+    emit("tool_call", {
+      id: call.id, name: call.name, args: call.args, label: call.label, execute: call.execute, kind: call.kind,
+    });
+  }
+  await createMessage({
+    sessionId,
+    role: "assistant",
+    content: result.text || "",
+    ...(reasoning ? { reasoning } : {}),
+    toolCalls: enriched.map((call) => ({ id: call.id, name: call.name, args: call.args })),
+  });
+
+  const invalidCalls = enriched.filter((call) => call.validationError);
+  const validCalls = enriched.filter((call) => !call.validationError);
+  const clientCalls = validCalls.filter((call) => call.execute !== "server");
+  for (const call of invalidCalls) {
+    const out = invalidToolArgsResult(call.name, call.validationError!, call.suggestedGroups);
+    emit("tool_result", { toolCallId: call.id, result: out, failed: true });
+    await createMessage({ sessionId, role: "tool", content: out, toolCallId: call.id });
+  }
+  for (const call of validCalls.filter((call) => call.execute === "server")) {
+    const out = await executeServerTool(call.name, call.args, { userId, toolScope });
+    emit("tool_result", { toolCallId: call.id, result: out.content, failed: out.failed === true });
+    await createMessage({ sessionId, role: "tool", content: out.content, toolCallId: call.id });
+  }
+  if (clientCalls.length > 0) {
+    emit("done", {
+      text: result.text,
+      toolCalls: enriched.map((call) => ({
+        id: call.id, name: call.name, args: call.args, label: call.label,
+        execute: call.execute, kind: call.kind, resolved: call.execute === "server" || !!call.validationError,
+      })),
+    });
+    return;
+  }
+  if (serverRound >= 6) {
+    emit("error", { error: "Agent 工具调用轮数过多，已停止", errorCode: "agent.tool_round_limit" });
+    return;
+  }
+  await touchSession(sessionId);
+  const history: HistoryMessage[] = await listMessages(sessionId);
+  const nextMessages = buildAgentMessages({ history, incoming: [], canvasSystem, userActionSystem });
+  const nextToolScope = resolveAgentToolScope({
+    canvas: toolScope!.canvas,
+    readOnly: toolScope!.readOnly,
+    generationMode: toolScope!.generationMode,
+  }, history);
+  await runCompletionWithServerTools({
+    sessionId,
+    userId,
+    messages: nextMessages,
+    model,
+    optionId,
+    toolScope: nextToolScope,
+    thinkingLevel,
+    canvasSystem,
+    userActionSystem,
+    signal,
+    emit,
+    stage: "tool_calls_server_continue",
+    serverRound: serverRound + 1,
+  });
 }
 
 // ── 流式对话端点 ──
@@ -222,6 +486,9 @@ const streamSchema = z.object({
   content: z.string().default(""),
   // 引用值域同 task ref*（fileRefSchema）：key 严格形态或外部 http(s) URL
   refImages: z.array(fileRefSchema).optional(),
+  refVideos: z.array(fileRefSchema).optional(),
+  refAudios: z.array(fileRefSchema).optional(),
+  thinkingLevel: z.enum(["auto", "deep", ...TEXT_THINKING_LEVELS]).optional(),
   /** 前端序列化的画布状态快照（随用户消息与工具结果续轮发送，始终为最新状态） */
   canvasState: z.unknown().optional(),
   /** 自上一条消息以来用户在画布上的操作 diff */
@@ -252,6 +519,32 @@ router.post("/api/agent/sessions/:id/stream", async (c) => {
     return failCode(403, "agent.session_project_mismatch");
   }
 
+  const refImageCount = parsed.data.refImages?.length ?? 0;
+  const refVideoCount = parsed.data.refVideos?.length ?? 0;
+  const refAudioCount = parsed.data.refAudios?.length ?? 0;
+  if (refImageCount > 0 || refVideoCount > 0 || refAudioCount > 0) {
+    const target = await resolveSubmitTarget({
+      type: "llm",
+      model: selection.model,
+      optionId: selection.optionId,
+    });
+    if (!target) return failCode(400, "agent.model_unavailable");
+    if (
+      !textCapabilitiesSatisfyInput(target.summary.textCapabilities, {
+        images: refImageCount,
+        videos: refVideoCount,
+        audios: refAudioCount,
+      })
+    ) {
+      return failCode(422, "agent.input_unavailable");
+    }
+  }
+
+  const userMode = await getUserGenerationMode(userId);
+  const effectiveMode = session.agentGenerationMode === "auto" || session.agentGenerationMode === "manual"
+    ? session.agentGenerationMode
+    : userMode;
+
   return createSseResponse(c.req.raw, async ({ emit, signal }) => {
       // ★ 立即 flush thinking，前端马上显示"思考中…"
       emit("thinking", {});
@@ -275,6 +568,8 @@ router.post("/api/agent/sessions/:id/stream", async (c) => {
         role: "user",
         content: userContent,
         refImages: parsed.data.refImages,
+        refVideos: parsed.data.refVideos,
+        refAudios: parsed.data.refAudios,
       });
       if (history.length === 0) {
         // 首条消息：按内容设置标题（去空白 + 不拆代理对截断，与前端创建会话共用同一规则）
@@ -289,36 +584,31 @@ router.post("/api/agent/sessions/:id/stream", async (c) => {
           role: "user",
           content: userContent,
           ...(parsed.data.refImages?.length ? { images: parsed.data.refImages } : {}),
+          ...(parsed.data.refVideos?.length ? { videos: parsed.data.refVideos } : {}),
+          ...(parsed.data.refAudios?.length ? { audios: parsed.data.refAudios } : {}),
         },
       ];
 
-      const messages = buildAgentMessages({
-        history,
-        incoming,
-        canvasSystem: buildCanvasSystem(parsed.data.canvasState),
-        userActionSystem: buildUserActionSystem(parsed.data.userActions),
-      });
+      const canvasSystem = buildCanvasSystem(parsed.data.canvasState);
+      const userActionSystem = buildUserActionSystem(parsed.data.userActions);
+      const messages = buildAgentMessages({ history, incoming, canvasSystem, userActionSystem });
+      // Scope 解析必须基于含当前 user 消息的历史，避免把上一轮读取收敛状态带入新回合
+      const scopeHistory: HistoryMessage[] = [...history, { role: "user", content: userContent }];
+      const toolScope = resolveAgentToolScope({ canvas: true, generationMode: effectiveMode }, scopeHistory);
 
-      const result = await runCompletionStream({
+      await runCompletionWithServerTools({
+        sessionId,
+        userId,
         messages,
         model: selection.model,
         optionId: selection.optionId,
-        agent: true,
+        toolScope,
+        thinkingLevel: parsed.data.thinkingLevel,
+        canvasSystem,
+        userActionSystem,
         signal,
-        onDelta: (delta: string) => emit("delta", { delta }),
-      });
-
-      if (!result.ok) {
-        emit("error", { error: result.error, ...(result.errorCode ? { errorCode: result.errorCode } : {}) });
-        return;
-      }
-
-      await finishTurn({
-        sessionId,
-        stage: "tool_calls",
-        text: result.text,
-        toolCalls: result.toolCalls,
         emit,
+        stage: "tool_calls",
       });
   }, {
     onDisconnect: () => {
@@ -341,6 +631,7 @@ const toolResultSchema = z.object({
   canvasState: z.unknown().optional(),
   /** 工具续轮等待期间用户对画布的增量操作 */
   userActions: z.unknown().optional(),
+  thinkingLevel: z.enum(["auto", "deep", ...TEXT_THINKING_LEVELS]).optional(),
 });
 
 router.post("/api/agent/sessions/:id/tool-result", async (c) => {
@@ -366,6 +657,11 @@ router.post("/api/agent/sessions/:id/tool-result", async (c) => {
   if (!assertProjectBinding(session, parsed.data.projectId)) {
     return failCode(403, "agent.session_project_mismatch");
   }
+
+  const userMode = await getUserGenerationMode(userId);
+  const effectiveMode = session.agentGenerationMode === "auto" || session.agentGenerationMode === "manual"
+    ? session.agentGenerationMode
+    : userMode;
 
   return createSseResponse(c.req.raw, async ({ emit, signal }) => {
       const history: HistoryMessage[] = await listMessages(sessionId);
@@ -401,33 +697,28 @@ router.post("/api/agent/sessions/:id/tool-result", async (c) => {
         toolCallId: r.toolCallId,
       }));
 
-      const messages = buildAgentMessages({
-        history,
-        incoming,
-        canvasSystem: buildCanvasSystem(parsed.data.canvasState),
-        userActionSystem: buildUserActionSystem(parsed.data.userActions),
-      });
+      const canvasSystem = buildCanvasSystem(parsed.data.canvasState);
+      const userActionSystem = buildUserActionSystem(parsed.data.userActions);
+      const messages = buildAgentMessages({ history, incoming, canvasSystem, userActionSystem });
+      const scopeHistory: HistoryMessage[] = [
+        ...history,
+        ...parsed.data.results.map((r) => ({ role: "tool", content: r.result, toolCallId: r.toolCallId })),
+      ];
+      const toolScope = resolveAgentToolScope({ canvas: true, generationMode: effectiveMode }, scopeHistory);
 
-      const result = await runCompletionStream({
+      await runCompletionWithServerTools({
+        sessionId,
+        userId,
         messages,
         model: selection.model,
         optionId: selection.optionId,
-        agent: true,
+        toolScope,
+        thinkingLevel: parsed.data.thinkingLevel,
+        canvasSystem,
+        userActionSystem,
         signal,
-        onDelta: (delta: string) => emit("delta", { delta }),
-      });
-
-      if (!result.ok) {
-        emit("error", { error: result.error, ...(result.errorCode ? { errorCode: result.errorCode } : {}) });
-        return;
-      }
-
-      await finishTurn({
-        sessionId,
-        stage: "tool_calls_continue",
-        text: result.text,
-        toolCalls: result.toolCalls,
         emit,
+        stage: "tool_calls_continue",
       });
   }, {
     onDisconnect: () => {

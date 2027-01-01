@@ -40,14 +40,13 @@ vi.mock("@/components/ui/use-app-feedback", () => ({
   }),
 }));
 
+import { type GenerationSubmitOutcome, useGenerationSubmit } from "@/features/canvas/panels/use-generation-submit";
 import {
   clearPreGenSnapshots,
   discardPreGenSnapshot,
-  type GenerationSubmitOutcome,
   popPreGenSnapshot,
   registerPreGenEntry,
-  useGenerationSubmit,
-} from "@/features/canvas/panels/use-generation-submit";
+} from "@/features/canvas/shared/pre-gen-history";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { beginHistoryTransaction } from "@/features/canvas/stores/history-recorder";
 import { useHistoryStore } from "@/features/canvas/stores/history-store";

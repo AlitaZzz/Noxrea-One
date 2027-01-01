@@ -51,9 +51,17 @@
       "types": "./canvas-summary.ts",
       "default": "./canvas-summary.ts"
     },
-    "./canvas-operations": {
-      "types": "./canvas-operations.ts",
-      "default": "./canvas-operations.ts"
+    "./canvas-document-ops": {
+      "types": "./canvas-document-ops.ts",
+      "default": "./canvas-document-ops.ts"
+    },
+    "./canvas-capabilities": {
+      "types": "./canvas-capabilities.ts",
+      "default": "./canvas-capabilities.ts"
+    },
+    "./canvas-commands": {
+      "types": "./canvas-commands.ts",
+      "default": "./canvas-commands.ts"
     },
     "./canvas-document": {
       "types": "./canvas-document.ts",
@@ -114,7 +122,8 @@
     "./project": {
       "types": "./project.ts",
       "default": "./project.ts"
-    }
+    },
+    "./canvas-snapshot": "./canvas-snapshot.ts"
   },
   "dependencies": {
     "zod": "^3.24.0"

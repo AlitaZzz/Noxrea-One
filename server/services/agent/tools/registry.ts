@@ -1,37 +1,54 @@
 /**
- * Agent 工具中央注册器。
- * 统一注册供 LLM function-calling 使用的工具，新增工具只需调用 register()。
- * 工具执行位置分 client（后端透传、前端执行）与 server（后端执行）两类。
+ * Agent 工具中央注册器（specs/canvas/canvas-agent-architecture.md 规则 2）。
  *
- * 参数 schema 单一来源：注册时只写 zod schema，LLM function-calling 的
- * JSON Schema（getOpenAiTools）与运行时校验（validateArgs）都由它派生。
- *
- * 本文件属于 agent 模块，与画布生成链路（平台提交执行运行时）完全解耦。
+ * 工具定义携带策略元数据（kind / execute / 可见条件 / 确认 / 终止性）；
+ * 工具列表按服务端 Scope 过滤后下发；业务代码禁止按工具名判断类别。
  */
 import { z } from "zod/v4";
+
+import { isToolGroupActive, type AgentToolGroupId } from "./tool-groups";
+
+export type AgentToolKind = "control" | "read" | "write" | "media" | "prepare";
+export type AgentToolExecute = "client" | "server";
+export type AgentGenerationMode = "manual" | "auto";
+
+export interface AgentToolScope {
+  canvas: boolean;
+  readOnly?: boolean;
+  generationMode?: AgentGenerationMode;
+  /** 读取收敛：下一步模型请求暂时不提供只读工具（不终止运行）。 */
+  hideReadTools?: boolean;
+  /** 会话历史中已成功加载的按需工具组。 */
+  loadedGroups?: readonly AgentToolGroupId[];
+}
 
 export interface AgentToolDefinition {
   name: string;
   description: string;
   /** 参数 zod schema：字段用 .describe() 写给 LLM 看的参数说明 */
   zodSchema: z.ZodType;
-  /** 执行位置标记：client 由前端执行，server 由后端处理 */
-  execute: "client" | "server";
-  /** 对话气泡中展示的中文名（如 create_node → 创建节点），由后台统一定义 */
+  kind: AgentToolKind;
+  /** 所属工具组（Spec 规则 3.6）：canvas_core / canvas_ops / media / control */
+  group: AgentToolGroupId;
+  /** 执行位置：client 由前端命令适配器执行，server 由后端直接执行 */
+  execute: AgentToolExecute;
+  /** 是否需要画布上下文 */
+  requiresCanvas?: boolean;
+  /** 是否仅在自动生成方式下可见（媒体生成） */
+  requiresAutoGeneration?: boolean;
+  /** 对话气泡中展示的中文名（如 canvas_apply_ops → 更新画布） */
   label: string;
-  /**
-   * 终止性工具：调用后本轮任务即完成——后端不再续轮调 LLM，前端把回合折叠为收尾。
-   * 行为契约的单一来源（此前散布在前后端 7 处名字字符串特判）。
-   */
+  /** 终止性工具：调用后本轮任务完成 */
   terminal?: boolean;
-  /** 回复型工具：args.text 提升为 assistant 消息 content 展示，不渲染操作行 */
+  /** 回复型工具：args.text 提升为 assistant 消息 content */
   promoteTextToContent?: boolean;
+  /** 确认要求（工具级；当前仅保留给 requiresConfirmation 动作 / 付费授权） */
+  requiresConfirmation?: boolean;
 }
 
 export class ToolRegistry {
   private defs = new Map<string, AgentToolDefinition>();
 
-  /** 注册一个工具，重复注册同名会抛错（便于尽早发现冲突） */
   register(def: AgentToolDefinition): void {
     if (this.defs.has(def.name)) {
       throw new Error(`[tool] 重复注册: ${def.name}`);
@@ -39,12 +56,11 @@ export class ToolRegistry {
     this.defs.set(def.name, def);
   }
 
-  /** 按名字取工具定义 */
   get(name: string): AgentToolDefinition | undefined {
     return this.defs.get(name);
   }
 
-  /** 校验 LLM 返回的工具参数，返回校验后的数据或错误信息 */
+  /** 校验 LLM 返回的工具参数 */
   validateArgs(name: string, args: Record<string, unknown>): { ok: true; data: Record<string, unknown> } | { ok: false; error: string } {
     const def = this.defs.get(name);
     if (!def) return { ok: false, error: `unknown tool: ${name}` };
@@ -53,27 +69,49 @@ export class ToolRegistry {
     return { ok: true, data: result.data as Record<string, unknown> };
   }
 
-  /** 所有已注册工具名 */
   names(): string[] {
     return [...this.defs.keys()];
   }
 
+  /** 策略过滤：服务端 Scope 决定本轮暴露给模型的工具集合 */
+  isAllowed(name: string, scope: AgentToolScope): boolean {
+    const def = this.defs.get(name);
+    if (!def) return false;
+    if (!isToolGroupActive(def.group, scope)) return false;
+    if (def.requiresCanvas && !scope.canvas) return false;
+    if (def.requiresAutoGeneration && scope.generationMode !== "auto") return false;
+    if ((def.kind === "write" || def.kind === "media" || def.kind === "prepare") && scope.readOnly) return false;
+    if (scope.hideReadTools && def.kind === "read") return false;
+    return true;
+  }
+
+  /** 单个工具的 OpenAI function-calling 定义（供错误回执回显 parameters）。 */
+  getOpenAiTool(name: string): unknown | null {
+    const def = this.defs.get(name);
+    if (!def) return null;
+    const jsonSchema = z.toJSONSchema(def.zodSchema, { target: "draft-7" });
+    const parameters = { ...jsonSchema } as Record<string, unknown>;
+    delete parameters.$schema;
+    return { type: "function", function: { name: def.name, description: def.description, parameters } };
+  }
+
   /** 传给上游 LLM 的 tools 数组（OpenAI function-calling 格式） */
-  getOpenAiTools(): unknown[] {
-    return [...this.defs.values()].map((d) => {
-      // 剥掉 $schema 头：部分 OpenAI 兼容上游对 schema 严格校验，保持与原手写 parameters 一致的精简形态
-      const jsonSchema = z.toJSONSchema(d.zodSchema, { target: "draft-7" });
-      const parameters = { ...jsonSchema } as Record<string, unknown>;
-      delete parameters.$schema;
-      return {
-        type: "function",
-        function: {
-          name: d.name,
-          description: d.description,
-          parameters,
-        },
-      };
-    });
+  getOpenAiTools(scope?: AgentToolScope): unknown[] {
+    return [...this.defs.values()]
+      .filter((d) => (scope ? this.isAllowed(d.name, scope) : true))
+      .map((d) => {
+        const jsonSchema = z.toJSONSchema(d.zodSchema, { target: "draft-7" });
+        const parameters = { ...jsonSchema } as Record<string, unknown>;
+        delete parameters.$schema;
+        return {
+          type: "function",
+          function: {
+            name: d.name,
+            description: d.description,
+            parameters,
+          },
+        };
+      });
   }
 }
 

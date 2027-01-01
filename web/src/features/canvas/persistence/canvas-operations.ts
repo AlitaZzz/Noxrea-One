@@ -2,7 +2,7 @@
  * 客户端 operations diff 与分批（specs/canvas/canvas-save-operations-sync.md 规则 2、3）。
  *
  * 纯函数：输入两份已清洗、已按 JSON 语义规范化的画布文档，输出相对基线的最小操作集合；
- * 服务端应用语义见 `@leosa/shared/canvas-operations`（同一实现）。
+ * 服务端应用语义见 `@leosa/shared/canvas-document-ops`（同一实现）。
  */
 import { canonicalizeCanvasDocumentValue,CANVAS_NODE_TYPES } from "@leosa/shared/canvas-document";
 import {
@@ -13,7 +13,7 @@ import {
   type CanvasOperation,
   type CanvasPatchSetEntry,
   type CanvasPatchUnsetEntry,
-} from "@leosa/shared/canvas-operations";
+} from "@leosa/shared/canvas-document-ops";
 
 import type { CanvasData } from "../types";
 

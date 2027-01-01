@@ -1,6 +1,6 @@
 /**
  * 聊天消息 → 回合（section）分组纯函数。
- * 一个回合 = 一条用户消息 + 随后的工具轮次（round）+ 确认结果条 + 助手文字气泡。
+ * 一个回合 = 一条用户消息 + 随后的工具轮次（round）+ 助手文字气泡。
  * 旧历史消息（无 turnId）逐条独立成 section，tool 结果尽力归入含对应调用的 round。
  */
 import { PROMOTE_TEXT_TOOLS } from "@/features/canvas/agent/tools/Meta";
@@ -8,6 +8,8 @@ import type { ChatMessage, ToolCallView } from "@/features/canvas/agent/types";
 
 export interface ChatRound {
   key: string;
+  /** 本轮的思维链（若有） */
+  reasoning?: string;
   /** 本轮的画布工具调用（回复型工具不渲染操作行，排除） */
   calls: ToolCallView[];
   /** toolCallId → tool 结果消息 */
@@ -22,10 +24,10 @@ export interface ChatSection {
   rounds: ChatRound[];
   /** assistant 纯文字气泡（含错误提示） */
   texts: ChatMessage[];
-  /** 确认卡决策结果条（不落库，刷新后消失） */
-  confirmResult?: ChatMessage["confirmResult"];
   /** 本回合末尾有空的 assistant 占位（等待首个 delta/工具调用），渲染「思考中…」 */
   thinking?: boolean;
+  /** 尚未产生正文 / 工具调用时的流式思维链 */
+  reasoning?: string;
 }
 
 function newSection(key: string): ChatSection {
@@ -46,7 +48,15 @@ function sameCalls(a: ToolCallView[], b: ToolCallView[]): boolean {
   if (a.length !== b.length) return false;
   return a.every((call, index) => {
     const other = b[index];
-    return call.id === other.id && call.name === other.name && call.args === other.args && call.label === other.label;
+    return (
+      call.id === other.id
+      && call.name === other.name
+      && call.args === other.args
+      && call.label === other.label
+      && call.execute === other.execute
+      && call.kind === other.kind
+      && call.resolved === other.resolved
+    );
   });
 }
 
@@ -58,26 +68,14 @@ function sameResults(a: Map<string, ChatMessage>, b: Map<string, ChatMessage>): 
 }
 
 function sameRound(a: ChatRound, b: ChatRound): boolean {
-  return a.key === b.key && sameCalls(a.calls, b.calls) && sameResults(a.results, b.results);
-}
-
-function sameConfirmResult(
-  a: ChatSection["confirmResult"],
-  b: ChatSection["confirmResult"],
-): boolean {
-  return a === b || (
-    !!a && !!b &&
-    a.approved === b.approved &&
-    a.executedCount === b.executedCount &&
-    a.skippedCount === b.skippedCount
-  );
+  return a.key === b.key && a.reasoning === b.reasoning && sameCalls(a.calls, b.calls) && sameResults(a.results, b.results);
 }
 
 function reuseUnchangedSections(next: ChatSection[], previous: ChatSection[]): ChatSection[] {
   const previousByKey = new Map(previous.map((section) => [section.key, section]));
   return next.map((section) => {
     const old = previousByKey.get(section.key);
-    if (!old || old.turnId !== section.turnId || old.userMsg !== section.userMsg || old.thinking !== section.thinking) {
+    if (!old || old.turnId !== section.turnId || old.userMsg !== section.userMsg || old.thinking !== section.thinking || old.reasoning !== section.reasoning) {
       return section;
     }
     const rounds = old.rounds.length === section.rounds.length && old.rounds.every((round, index) => sameRound(round, section.rounds[index]))
@@ -89,13 +87,8 @@ function reuseUnchangedSections(next: ChatSection[], previous: ChatSection[]): C
     const texts = old.texts.length === section.texts.length && old.texts.every((message, index) => message === section.texts[index])
       ? old.texts
       : section.texts;
-    if (rounds === old.rounds && texts === old.texts && sameConfirmResult(old.confirmResult, section.confirmResult)) return old;
-    return {
-      ...section,
-      rounds,
-      texts,
-      confirmResult: sameConfirmResult(old.confirmResult, section.confirmResult) ? old.confirmResult : section.confirmResult,
-    };
+    if (rounds === old.rounds && texts === old.texts) return old;
+    return { ...section, rounds, texts };
   });
 }
 
@@ -126,12 +119,18 @@ export function groupSections(messages: ChatMessage[], previous: ChatSection[] =
       const calls = (m.toolCalls ?? []).filter((t) => !PROMOTE_TEXT_TOOLS.has(t.name));
       const section = ensureCurrent();
       if (calls.length > 0) {
-        section.rounds.push({ key: m.id, calls, results: new Map() });
+        section.rounds.push({
+          key: m.id,
+          ...(m.reasoning ? { reasoning: m.reasoning } : {}),
+          calls,
+          results: new Map(),
+        });
       }
       if (m.content) {
         section.texts.push(m);
       } else if (calls.length === 0) {
         section.thinking = true;
+        if (m.reasoning) section.reasoning = m.reasoning;
       }
       continue;
     }
@@ -139,11 +138,6 @@ export function groupSections(messages: ChatMessage[], previous: ChatSection[] =
     if (m.role === "tool" && m.toolCallId) {
       const round = findRoundWithCall(sections, m.toolCallId);
       if (round) round.results.set(m.toolCallId, m);
-      continue;
-    }
-
-    if (m.role === "system" && m.confirmResult) {
-      ensureCurrent().confirmResult = m.confirmResult;
       continue;
     }
   }

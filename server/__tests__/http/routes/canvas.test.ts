@@ -47,8 +47,9 @@ import {
   CanvasFieldConflictError,
   CanvasLeaseLostError,
   CanvasMutationIdReusedError,
+  CanvasSnapshotStaleError,
 } from "@server/services/canvas/project-write";
-import { CanvasOperationRejectedError } from "@leosa/shared/canvas-operations";
+import { CanvasOperationRejectedError } from "@leosa/shared/canvas-document-ops";
 
 interface CatalogEntryResponse {
   id: string;
@@ -421,6 +422,8 @@ function patchOperations(body: unknown) {
 const operationsBody = {
   mutationId: "mutation-0001",
   lease: 42,
+  baseRevision: 3,
+  snapshotHash: "snap-abc",
   operations: [
     { type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "a", value: "x" }] },
   ],
@@ -474,6 +477,8 @@ describe("PATCH /api/canvas/projects/:id/operations（operations 保存契约）
       {
         mutationId: "mutation-0001",
         lease: 42,
+        baseRevision: 3,
+        snapshotHash: "snap-abc",
         operations: operationsBody.operations,
       },
     );
@@ -485,7 +490,8 @@ describe("PATCH /api/canvas/projects/:id/operations（operations 保存契约）
       { ...operationsBody, operations: Array.from({ length: 501 }, () => operationsBody.operations[0]) },
       { mutationId: "mutation-0001", operations: operationsBody.operations },
       { ...operationsBody, mutationId: "short" },
-      { ...operationsBody, baseRevision: 3 },
+      { ...operationsBody, baseRevision: undefined },
+      { ...operationsBody, snapshotHash: "" },
       { ...operationsBody, extra: 1 },
     ];
     for (const body of envelopeCases) {
@@ -537,6 +543,18 @@ describe("PATCH /api/canvas/projects/:id/operations（operations 保存契约）
     expect(await response.json()).toMatchObject({
       error: "canvas.field_conflict",
       ctx: { revision: 9, id: "n1", path: ["data", "label"] },
+    });
+  });
+
+  it("快照过期：409 canvas.snapshot_stale 并携带当前版本与哈希", async () => {
+    mocks.applyCanvasProjectOperations.mockRejectedValueOnce(
+      new CanvasSnapshotStaleError(9, "current-hash"),
+    );
+    const response = await patchOperations(operationsBody);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      error: "canvas.snapshot_stale",
+      ctx: { revision: 9, snapshotHash: "current-hash" },
     });
   });
 

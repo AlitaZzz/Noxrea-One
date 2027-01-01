@@ -151,9 +151,13 @@ describe("会话开始重放", () => {
 
     const body = lastBody() as {
       mutationId: string;
+      baseRevision: number;
+      snapshotHash: string;
       operations: unknown[];
     };
     expect(body.mutationId.length).toBeGreaterThanOrEqual(8);
+    expect(body.baseRevision).toBe(7);
+    expect(body.snapshotHash).toMatch(/^[0-9a-f]{8}$/);
     expect(body.operations).toEqual([
       { type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "server", value: "local" }] },
     ]);
@@ -168,7 +172,9 @@ describe("会话开始重放", () => {
       projectId: "p1",
       document: snapshot,
       pending: {
-        version: 2,
+        version: 3,
+        baseRevision: 1,
+        snapshotHash: "pending-snapshot-hash",
         mutationId: "m-12345678",
         operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "server", value: "pending" }] }],
         snapshot,
@@ -183,8 +189,10 @@ describe("会话开始重放", () => {
     await flush();
 
     expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(1);
-    const body = lastBody() as { mutationId: string; operations: unknown[] };
+    const body = lastBody() as { mutationId: string; baseRevision: number; snapshotHash: string; operations: unknown[] };
     expect(body.mutationId).toBe("m-12345678");
+    expect(body.baseRevision).toBe(1);
+    expect(body.snapshotHash).toBe("pending-snapshot-hash");
     expect(body.operations).toEqual([
       { type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "server", value: "pending" }] },
     ]);
@@ -230,7 +238,9 @@ describe("会话开始重放", () => {
       projectId: "p1",
       document: ahead,
       pending: {
-        version: 2,
+        version: 3,
+        baseRevision: 1,
+        snapshotHash: "pending-snapshot-hash",
         mutationId: "m-12345678",
         operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "server", value: "pending" }] }],
         snapshot,
@@ -295,7 +305,9 @@ describe("会话开始重放", () => {
       projectId: "p1",
       document: snapshot,
       pending: {
-        version: 2,
+        version: 3,
+        baseRevision: 1,
+        snapshotHash: "pending-snapshot-hash",
         mutationId: "m-12345678",
         operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "server", value: "pending" }] }],
         snapshot,
@@ -326,7 +338,9 @@ describe("会话开始重放", () => {
       projectId: "p1",
       document: snapshot,
       pending: {
-        version: 2,
+        version: 3,
+        baseRevision: 1,
+        snapshotHash: "pending-snapshot-hash",
         mutationId: "m-old-0001",
         operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "server", value: "pending" }] }],
         snapshot,
@@ -358,7 +372,9 @@ describe("会话开始重放", () => {
       projectId: "p1",
       document: snapshot,
       pending: {
-        version: 2,
+        version: 3,
+        baseRevision: 1,
+        snapshotHash: "pending-snapshot-hash",
         mutationId: "m-old-0001",
         operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "server", value: "pending" }] }],
         snapshot,
@@ -401,7 +417,9 @@ describe("会话开始重放", () => {
       projectId: "p1",
       document: snapshot,
       pending: {
-        version: 2,
+        version: 3,
+        baseRevision: 1,
+        snapshotHash: "pending-snapshot-hash",
         mutationId: "m-old-0001",
         operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "server", value: "pending" }] }],
         snapshot,
@@ -433,7 +451,9 @@ describe("会话开始重放", () => {
       projectId: "p1",
       document: snapshot,
       pending: {
-        version: 2,
+        version: 3,
+        baseRevision: 1,
+        snapshotHash: "pending-snapshot-hash",
         mutationId: "m-old-0001",
         operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "server", value: "pending" }] }],
         snapshot,
@@ -457,7 +477,9 @@ describe("会话开始重放", () => {
       projectId: "p1",
       document: snapshot,
       pending: {
-        version: 2,
+        version: 3,
+        baseRevision: 1,
+        snapshotHash: "pending-snapshot-hash",
         mutationId: "m-12345678",
         operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "server", value: "pending" }] }],
         snapshot,
@@ -487,7 +509,9 @@ describe("会话开始重放", () => {
       projectId: "p1",
       document: snapshot,
       pending: {
-        version: 2,
+        version: 3,
+        baseRevision: 1,
+        snapshotHash: "pending-snapshot-hash",
         mutationId: "m-12345678",
         operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "server", value: "pending" }] }],
         snapshot,
@@ -565,7 +589,9 @@ describe("本地记录边界与降级", () => {
       projectId: "p1",
       document: localDocWithLabel("local"),
       pending: {
-        version: 2,
+        version: 3,
+        baseRevision: 1,
+        snapshotHash: "pending-snapshot-hash",
         mutationId: "short",
         operations: [],
         snapshot: doc([textNode("dup"), textNode("dup")]),
@@ -652,7 +678,9 @@ describe("本地记录边界与降级", () => {
       projectId: "p1",
       document: snapshot,
       pending: {
-        version: 2,
+        version: 3,
+        baseRevision: 1,
+        snapshotHash: "pending-snapshot-hash",
         mutationId: "m-12345678",
         operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "server", value: "pending" }] }],
         snapshot,
@@ -684,7 +712,9 @@ describe("本地记录边界与降级", () => {
       projectId: "p1",
       document: localDocWithLabel("server"),
       pending: {
-        version: 2,
+        version: 3,
+        baseRevision: 1,
+        snapshotHash: "pending-snapshot-hash",
         mutationId: "m-12345678",
         operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "server", value: "pending" }] }],
         snapshot,
@@ -710,7 +740,9 @@ describe("本地记录边界与降级", () => {
       projectId: "p1",
       document: localDocWithLabel("local-extra"),
       pending: {
-        version: 2,
+        version: 3,
+        baseRevision: 1,
+        snapshotHash: "pending-snapshot-hash",
         mutationId: "m-12345678",
         operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "server", value: "pending" }] }],
         snapshot,
@@ -825,7 +857,9 @@ describe("同版本 no-op 回执", () => {
       projectId: "p1",
       document: localDocWithLabel("extra"),
       pending: {
-        version: 2,
+        version: 3,
+        baseRevision: 1,
+        snapshotHash: "pending-snapshot-hash",
         mutationId: "m-12345678",
         operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "server", value: "pending" }] }],
         snapshot,

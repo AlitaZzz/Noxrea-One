@@ -7,7 +7,7 @@
 import { testUid } from "../../helpers/test-ids";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { CanvasOperation } from "@leosa/shared/canvas-operations";
+import type { CanvasOperation } from "@leosa/shared/canvas-document-ops";
 
 const mocks = vi.hoisted(() => ({
   withTransaction: vi.fn(),
@@ -46,8 +46,10 @@ import {
   CanvasLeaseLostError,
   CanvasMutationIdReusedError,
 } from "@server/services/canvas/project-write";
-import { CanvasOperationRejectedError } from "@leosa/shared/canvas-operations";
+import { CanvasOperationRejectedError } from "@leosa/shared/canvas-document-ops";
 import { canvasOperationsDigest } from "@server/utils/canvas-operations";
+import { canvasSnapshotHash } from "@leosa/shared/canvas-snapshot";
+import { canonicalizeCanvasDocumentValue } from "@leosa/shared/canvas-document";
 
 const HASH_A = "a".repeat(64);
 const HASH_B = "b".repeat(64);
@@ -92,11 +94,15 @@ function joinAs(sid = "A"): number {
   return joinCanvasRoom("p1", sid, () => {}).leaseToken;
 }
 
-function opsInput(operations: CanvasOperation[], overrides: { lease?: number; mutationId?: string } = {}) {
+const baseSnapshotHash = canvasSnapshotHash(canonicalizeCanvasDocumentValue(baseCanvas));
+
+function opsInput(operations: CanvasOperation[], overrides: { lease?: number; mutationId?: string; baseRevision?: number; snapshotHash?: string } = {}) {
   return {
     mutationId: overrides.mutationId ?? MUTATION_ID,
     operations,
     lease: overrides.lease ?? joinAs(),
+    baseRevision: overrides.baseRevision ?? row.revision,
+    snapshotHash: overrides.snapshotHash ?? baseSnapshotHash,
   };
 }
 
@@ -217,7 +223,7 @@ describe("operations 写（租约 + 行锁 + 回执 + 目标值收敛）", () =>
     expect(mocks.createCanvasMutationReceiptTx).toHaveBeenCalledWith(TX, {
       projectId: "p1",
       mutationId: MUTATION_ID,
-      payloadDigest: canvasOperationsDigest(operations),
+      payloadDigest: canvasOperationsDigest({ baseRevision: row.revision, snapshotHash: baseSnapshotHash, operations }),
       revision: 4,
     });
   });
@@ -252,7 +258,9 @@ describe("operations 写（租约 + 行锁 + 回执 + 目标值收敛）", () =>
       { type: "set_field", field: "minimapVisible", value: false },
     ];
 
-    const result = await applyCanvasProjectOperations("p1", USER_ID, opsInput(operations));
+    const result = await applyCanvasProjectOperations("p1", USER_ID, opsInput(operations, {
+      snapshotHash: canvasSnapshotHash(canonicalizeCanvasDocumentValue({})),
+    }));
 
     expect(result).toEqual({ revision: 4, mutationId: MUTATION_ID });
     const patch = mocks.updateProjectRowTx.mock.calls[0]![2] as { canvasData?: Record<string, unknown> };
@@ -276,7 +284,13 @@ describe("operations 写（租约 + 行锁 + 回执 + 目标值收敛）", () =>
       },
     });
 
-    await applyCanvasProjectOperations("p1", USER_ID, opsInput([changeSrc]));
+    await applyCanvasProjectOperations("p1", USER_ID, opsInput([changeSrc], {
+      snapshotHash: canvasSnapshotHash(canonicalizeCanvasDocumentValue({
+        nodes: [{ ...baseCanvas.nodes[0]!, selected: true, className: "rf-node" }],
+        edges: [],
+        legacyTop: true,
+      })),
+    }));
 
     const patch = mocks.updateProjectRowTx.mock.calls[0]![2] as { canvasData?: Record<string, unknown> };
     expect(patch.canvasData).toEqual({
@@ -303,7 +317,7 @@ describe("operations 写（租约 + 行锁 + 回执 + 目标值收敛）", () =>
     expect(mocks.createCanvasMutationReceiptTx).toHaveBeenCalledWith(TX, {
       projectId: "p1",
       mutationId: MUTATION_ID,
-      payloadDigest: canvasOperationsDigest(operations),
+      payloadDigest: canvasOperationsDigest({ baseRevision: row.revision, snapshotHash: baseSnapshotHash, operations }),
       revision: 3,
     });
   });
@@ -357,7 +371,7 @@ describe("operations 写（租约 + 行锁 + 回执 + 目标值收敛）", () =>
     const result = await applyCanvasProjectOperations("p1", USER_ID, opsInput([
       { type: "remove_node", id: "g1", expected: groupCanvas.nodes[0] },
       { type: "remove_node", id: "m1", expected: groupCanvas.nodes[1] },
-    ]));
+    ], { snapshotHash: canvasSnapshotHash(canonicalizeCanvasDocumentValue(groupCanvas)) }));
     expect(result?.revision).toBe(row.revision + 1);
     expect(mocks.updateProjectRowTx).toHaveBeenCalledWith(
       TX,
@@ -377,6 +391,8 @@ describe("operations 写（租约 + 行锁 + 回执 + 目标值收敛）", () =>
         mutationId: MUTATION_ID,
         operations: [changePosition],
         lease: 0,
+        baseRevision: row.revision,
+        snapshotHash: baseSnapshotHash,
       }),
     ).rejects.toMatchObject({ currentRevision: 5 });
 
@@ -418,7 +434,7 @@ describe("operations 写（租约 + 行锁 + 回执 + 目标值收敛）", () =>
   it("幂等重放：同 mutationId 同摘要直接返回首次结果，不重复应用、不写行与回执", async () => {
     const operations = [changePosition];
     mocks.findCanvasMutationReceiptTx.mockResolvedValue({
-      payloadDigest: canvasOperationsDigest(operations),
+      payloadDigest: canvasOperationsDigest({ baseRevision: row.revision, snapshotHash: baseSnapshotHash, operations }),
       revision: 4,
     });
 

@@ -8,12 +8,15 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type {
-  ChannelModelRecord,
-  ChannelRecord,
-  ExecutionRouteRecord,
-  ModelOptionRecord,
-  PublicModelRecord,
+import {
+  defaultTextCapabilities,
+  publicTextCapabilitiesOf,
+  textInputBudget,
+  type ChannelModelRecord,
+  type ChannelRecord,
+  type ExecutionRouteRecord,
+  type ModelOptionRecord,
+  type PublicModelRecord,
 } from "@leosa/shared/channels";
 import type { RuntimeCatalogGraph } from "@server/crud/platform-config";
 
@@ -25,6 +28,9 @@ const mocks = vi.hoisted(() => ({
   createChannelDispatcher: vi.fn(),
   fetchChannel: vi.fn(),
   resolveRefImages: vi.fn(),
+  resolveRefVideo: vi.fn(),
+  resolveRefAudio: vi.fn(),
+  resolveRefAudioInput: vi.fn(),
   getSetting: vi.fn(),
   dispatchers: [] as Array<{ proxyUrl: string; close: ReturnType<typeof vi.fn> }>,
   systemRefDelivery: "signed-url",
@@ -54,6 +60,9 @@ vi.mock("@server/core/http-client", () => ({
 }));
 vi.mock("@server/services/resolvers/reference", () => ({
   resolveRefImages: mocks.resolveRefImages,
+  resolveRefVideo: mocks.resolveRefVideo,
+  resolveRefAudio: mocks.resolveRefAudio,
+  resolveRefAudioInput: mocks.resolveRefAudioInput,
 }));
 vi.mock("@server/core/settings", () => ({
   getSetting: mocks.getSetting,
@@ -61,7 +70,7 @@ vi.mock("@server/core/settings", () => ({
 
 import { runCompletionStream } from "@server/services/agent/completion";
 import { agentToolRegistry } from "@server/services/agent/tools/registry";
-import "@server/services/agent/tools/definitions";
+import "@server/services/agent/tools/definitions/index";
 
 const CHANNEL_1: ChannelRecord = {
   id: "ch-1",
@@ -85,6 +94,12 @@ const CHANNEL_2: ChannelRecord = {
   proxyUrl: "http://proxy.test:8080",
 };
 
+function capsWithImages(maxImages = 4, maxImageBytes = 10 * 1024 * 1024) {
+  const caps = defaultTextCapabilities();
+  caps.input.images = { maxImages, maxImageBytes: maxImages > 0 ? maxImageBytes : 0 };
+  return caps;
+}
+
 function channelModel(
   id: string,
   channelId: string,
@@ -100,6 +115,7 @@ function channelModel(
     enabled: true,
     paramSchema: { version: 1, fields: [] },
     videoModes: null,
+    textCapabilities: capsWithImages(),
     executionConfig: {
       version: 1,
       endpoints,
@@ -173,7 +189,13 @@ function makeTarget(overrides: {
     option,
     capability: "text" as const,
     graph,
-    summary: { routes, schema: { version: 1 as const, fields: [] }, videoModes: null },
+    summary: {
+      routes,
+      schema: { version: 1 as const, fields: [] },
+      videoModes: null,
+      textCapabilities: publicTextCapabilitiesOf(capsWithImages()),
+      minInputBudget: textInputBudget(capsWithImages().limits),
+    },
   };
 }
 
@@ -247,6 +269,9 @@ beforeEach(() => {
   ]));
   mocks.resolveRefImages.mockImplementation(async (images: string[], delivery: string) =>
     images.map((image) => `${delivery}:${image}`));
+  mocks.resolveRefVideo.mockResolvedValue([]);
+  mocks.resolveRefAudio.mockResolvedValue([]);
+  mocks.resolveRefAudioInput.mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -598,7 +623,7 @@ describe("runCompletionStream", () => {
     }));
 
     expect(result.ok).toBe(true);
-    expect(mocks.resolveRefImages).toHaveBeenCalledWith(["store-key-1"], "url");
+    expect(mocks.resolveRefImages).toHaveBeenCalledWith(["store-key-1"], "url", 10 * 1024 * 1024);
     const messages = mocks.fetchChannel.mock.calls[0]![0].body.messages as Array<Record<string, unknown>>;
     expect(messages[0]).toEqual({
       role: "assistant",
@@ -622,7 +647,7 @@ describe("runCompletionStream", () => {
     }));
 
     expect(result.ok).toBe(true);
-    expect(mocks.resolveRefImages).toHaveBeenCalledWith(["store-key-1"], "base64");
+    expect(mocks.resolveRefImages).toHaveBeenCalledWith(["store-key-1"], "base64", 10 * 1024 * 1024);
     const messages = mocks.fetchChannel.mock.calls[0]![0].body.messages as Array<Record<string, unknown>>;
     expect(messages[0]).toEqual({
       role: "user",
@@ -640,6 +665,72 @@ describe("runCompletionStream", () => {
     }));
     expect(result).toMatchObject({ ok: false, errorCode: "agent.upstream_failed" });
     expect(mocks.validateChannelTarget).not.toHaveBeenCalled();
+    expect(mocks.fetchChannel).not.toHaveBeenCalled();
+  });
+
+  it("选项输入能力未开启 → agent.input_unavailable，不发起上游请求", async () => {
+    const target = makeTarget();
+    target.summary.textCapabilities = publicTextCapabilitiesOf(capsWithImages(0));
+    mocks.resolveSubmitTarget.mockResolvedValueOnce(target);
+    const result = await runCompletionStream(args({
+      messages: [{ role: "user", content: "看图", images: ["store-key-1"] }],
+    }));
+    expect(result).toMatchObject({ ok: false, errorCode: "agent.input_unavailable" });
+    expect(mocks.resolveRefImages).not.toHaveBeenCalled();
+    expect(mocks.validateChannelTarget).not.toHaveBeenCalled();
+    expect(mocks.fetchChannel).not.toHaveBeenCalled();
+  });
+
+  it("带图片选路时跳过未开启图片能力的线路，选择满足能力的线路", async () => {
+    const disabled = { ...channelModel("cm-1", "ch-1", "upstream-1"), textCapabilities: capsWithImages(0) };
+    const enabled = { ...channelModel("cm-2", "ch-2", "upstream-2"), textCapabilities: capsWithImages(2) };
+    mocks.resolveSubmitTarget.mockResolvedValueOnce(makeTarget({
+      routes: [route("route-1", "cm-1", 10), route("route-2", "cm-2", 5)],
+      channelModels: [disabled, enabled],
+    }));
+    const result = await runCompletionStream(args({
+      messages: [{ role: "user", content: "看图", images: ["store-key-1"] }],
+    }));
+    expect(result.ok).toBe(true);
+    expect(mocks.fetchChannel.mock.calls[0]![0].url).toBe("https://api2.test/v1/chat/completions");
+  });
+
+  it("上下文预算：按快照裁剪最老旧回合并插入说明；当前轮仍超预算返回 agent.context_exceeded", async () => {
+    const tight = defaultTextCapabilities();
+    tight.limits = { contextWindowTokens: 4096, maxOutputTokens: 2048 };
+    const cm = { ...channelModel("cm-1", "ch-1", "upstream-1"), textCapabilities: tight };
+    const target = makeTarget({ routes: [route("route-1", "cm-1", 10)], channelModels: [cm] });
+    target.summary = {
+      routes: target.summary.routes,
+      schema: { version: 1, fields: [] },
+      videoModes: null,
+      textCapabilities: publicTextCapabilitiesOf(tight),
+      minInputBudget: textInputBudget(tight.limits),
+    };
+    mocks.resolveSubmitTarget.mockResolvedValue(target);
+
+    const result = await runCompletionStream(args({
+      messages: [
+        { role: "user", content: "旧".repeat(400) },
+        { role: "assistant", content: "旧答".repeat(10) },
+        { role: "user", content: "新".repeat(400) },
+        { role: "assistant", content: "答" },
+        { role: "user", content: "hi" },
+      ],
+    }));
+    expect(result.ok).toBe(true);
+    const messages = mocks.fetchChannel.mock.calls[0]![0].body.messages as Array<Record<string, unknown>>;
+    expect(messages[0]).toMatchObject({ role: "system" });
+    expect(String(messages[0]!.content)).toContain("较早 1 组");
+    expect(messages.some((message) => message.content === "旧".repeat(400))).toBe(false);
+    expect(messages.some((message) => message.content === "新".repeat(400))).toBe(true);
+    expect(messages[messages.length - 1]).toEqual({ role: "user", content: "hi" });
+
+    mocks.fetchChannel.mockClear();
+    const tooBig = await runCompletionStream(args({
+      messages: [{ role: "user", content: "字".repeat(1000) }],
+    }));
+    expect(tooBig).toMatchObject({ ok: false, errorCode: "agent.context_exceeded" });
     expect(mocks.fetchChannel).not.toHaveBeenCalled();
   });
 

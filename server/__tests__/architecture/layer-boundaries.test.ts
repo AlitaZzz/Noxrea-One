@@ -59,6 +59,9 @@ const CRUD_ROUTE_WHITELIST: Readonly<Record<string, ReadonlySet<string>>> = {
     "createMessage",
     "listMessages",
     "touchSession",
+    "setSessionGenerationMode",
+    "getUserGenerationMode",
+    "setUserGenerationMode",
     "PersistedToolCall",
   ]),
   "assets.ts": new Set([

@@ -2,13 +2,15 @@
  * Agent 工具执行器回归测试。
  * 锁定 fillNodeData 的分类型写入语义（prompt 预填 / 文本 HTML 化 / 音频节点
  * 无生成面板不写 genSettings——T3 删除半成品后的回归防线）与比例串解析；
- * select_nodes 锁定选中写入走 applySelection 的契约（只克隆选中态变化的
+ * canvas_select_nodes 锁定选中写入走 applySelection 的契约（只克隆选中态变化的
  * 节点，选区未变时不写回 store）。
  */
 import type { PublicModelCatalogEntry } from "@leosa/shared/channels";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { executeCanvasToolCall, fillNodeData, parseRatioValue } from "@/features/canvas/agent/tools/executors";
+import { executeCanvasToolCall } from "@/features/canvas/agent/tools/executors";
+import { fillNodeData, parseRatioValue } from "@/features/canvas/commands/handlers";
+import { getCanvasSnapshotHash } from "@/features/canvas/commands/snapshot";
 import {
   createImageNode,
   createTextNode,
@@ -42,6 +44,7 @@ afterEach(() => {
 });
 
 const at = { x: 0, y: 0 };
+const snap = () => getCanvasSnapshotHash();
 
 describe("fillNodeData", () => {
   it("文本节点：content 走 Tiptap HTML 化并保留 plainText，prompt 预填 genSettings", () => {
@@ -112,7 +115,7 @@ describe("parseRatioValue", () => {
   });
 });
 
-describe("duplicate_node", () => {
+describe("canvas_duplicate_node", () => {
   it("上传失败节点副本不继承运行态 upload 会话", () => {
     const node = createImageNode(at);
     useCanvasRuntimeStore.getState().setUpload(node.id, {
@@ -124,8 +127,8 @@ describe("duplicate_node", () => {
 
     const result = executeCanvasToolCall({
       id: "call-1",
-      name: "duplicate_node",
-      args: { nodeId: node.id },
+      name: "canvas_duplicate_node",
+      args: { nodeId: node.id, snapshotHash: snap() },
     });
 
     expect(result.failed).toBeFalsy();
@@ -135,7 +138,7 @@ describe("duplicate_node", () => {
   });
 });
 
-describe("select_nodes", () => {
+describe("canvas_select_nodes", () => {
   function textNode(id: string): AnyNode {
     return {
       id,
@@ -147,7 +150,7 @@ describe("select_nodes", () => {
   }
 
   function select(nodeIds: string[]) {
-    return executeCanvasToolCall({ id: "call-1", name: "select_nodes", args: { nodeIds } });
+    return executeCanvasToolCall({ id: "call-1", name: "canvas_select_nodes", args: { nodeIds } });
   }
 
   beforeEach(() => {
@@ -215,6 +218,7 @@ describe("update_node 图片 ratio auto 参数", () => {
         ],
       },
       videoModes: null,
+      textCapabilities: null,
     }],
   }];
 
@@ -238,8 +242,8 @@ describe("update_node 图片 ratio auto 参数", () => {
       const node = setup();
       const result = executeCanvasToolCall({
         id: "auto-1",
-        name: "update_node",
-        args: { nodeId: node.id, params: { ratio: "auto" } },
+        name: "canvas_apply_ops",
+        args: { snapshotHash: snap(), ops: [{ op: "update_node", nodeId: node.id, params: { ratio: "auto" } }] },
       });
       expect(result.failed).toBeFalsy();
       const next = useCanvasStore.getState().nodes[0]!;
@@ -270,7 +274,7 @@ describe("update_node 图片 ratio auto 参数", () => {
 
       const token = beginHistoryTransaction();
       const result = executeCanvasToolCall(
-        { id: "ratio-1", name: "update_node", args: { nodeId: node.id, params: { ratio: "16:9" } } },
+        { id: "ratio-1", name: "canvas_apply_ops", args: { snapshotHash: snap(), ops: [{ op: "update_node", nodeId: node.id, params: { ratio: "16:9" } }] } },
         { kind: "transaction", token },
       );
       expect(result.failed).toBeFalsy();
@@ -294,8 +298,8 @@ describe("update_node 图片 ratio auto 参数", () => {
       const node = setup();
       const result = executeCanvasToolCall({
         id: "auto-2",
-        name: "update_node",
-        args: { nodeId: node.id, params: { ratio: "21:9" } },
+        name: "canvas_apply_ops",
+        args: { snapshotHash: snap(), ops: [{ op: "update_node", nodeId: node.id, params: { ratio: "21:9" } }] },
       });
       expect(result.failed).toBeFalsy();
       const next = useCanvasStore.getState().nodes[0]!;
@@ -322,8 +326,8 @@ describe("update_node 时间线标题归一化", () => {
 
     const result = executeCanvasToolCall({
       id: "t1",
-      name: "update_node",
-      args: { nodeId: node.id, title },
+      name: "canvas_apply_ops",
+      args: { snapshotHash: snap(), ops: [{ op: "update_node", nodeId: node.id, title }] },
     });
 
     expect(result.failed).toBeFalsy();
@@ -340,8 +344,8 @@ describe("update_node 时间线标题归一化", () => {
 
     executeCanvasToolCall({
       id: "t2",
-      name: "update_node",
-      args: { nodeId: node.id, title },
+      name: "canvas_apply_ops",
+      args: { snapshotHash: snap(), ops: [{ op: "update_node", nodeId: node.id, title }] },
     });
 
     expect(labelOf(node.id)).toBe(title);

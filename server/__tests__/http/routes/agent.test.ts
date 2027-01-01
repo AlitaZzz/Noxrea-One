@@ -10,6 +10,10 @@ const mocks = vi.hoisted(() => ({
   renameSession: vi.fn(),
   runCompletionStream: vi.fn(),
   resolveAgentSelection: vi.fn(),
+  resolveSubmitTarget: vi.fn(),
+  getUserGenerationMode: vi.fn(),
+  setUserGenerationMode: vi.fn(),
+  setSessionGenerationMode: vi.fn(),
 }));
 
 vi.mock("@server/http/middleware/auth", () => ({
@@ -24,12 +28,16 @@ vi.mock("@server/crud/agent", () => ({
   createMessage: mocks.createMessage,
   listMessages: mocks.listMessages,
   touchSession: mocks.touchSession,
+  setSessionGenerationMode: mocks.setSessionGenerationMode,
+  getUserGenerationMode: mocks.getUserGenerationMode,
+  setUserGenerationMode: mocks.setUserGenerationMode,
 }));
 vi.mock("@server/services/agent/completion", () => ({
   runCompletionStream: mocks.runCompletionStream,
 }));
 vi.mock("@server/services/platform/catalog", () => ({
   resolveAgentSelection: mocks.resolveAgentSelection,
+  resolveSubmitTarget: mocks.resolveSubmitTarget,
 }));
 
 import { router } from "@server/http/routes/agent";
@@ -38,6 +46,9 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.authenticateRequest.mockResolvedValue({ user: { id: "01900000-0000-7000-8000-000000000001" } });
   mocks.resolveAgentSelection.mockResolvedValue({ model: "text-public", optionId: "opt-1" });
+  mocks.getUserGenerationMode.mockResolvedValue("manual");
+  mocks.setUserGenerationMode.mockResolvedValue(undefined);
+  mocks.setSessionGenerationMode.mockResolvedValue(true);
 });
 
 describe("Agent 请求校验", () => {
@@ -456,6 +467,71 @@ describe("Agent 路径参数严格解析", () => {
   });
 });
 
+describe("Agent 输入能力门控", () => {
+  const BOUND = { id: 1, userId: "01900000-0000-7000-8000-000000000001", projectId: "pA" };
+  const caps = (images = 0, videos = 0, audios = 0) => ({
+    input: {
+      images: { maxImages: images, maxImageBytes: images > 0 ? 10 * 1024 * 1024 : 0 },
+      videos: { maxVideos: videos, maxVideoBytes: videos > 0 ? 100 * 1024 * 1024 : 0 },
+      audios: { maxAudios: audios, maxAudioBytes: audios > 0 ? 10 * 1024 * 1024 : 0 },
+    },
+    limits: { contextWindowTokens: 128000, maxOutputTokens: 16384 },
+    thinking: { levels: [], default: "" },
+  });
+
+  beforeEach(() => {
+    mocks.getSession.mockResolvedValue(BOUND);
+    mocks.listMessages.mockResolvedValue([]);
+    mocks.createMessage.mockResolvedValue({ id: 1 });
+    mocks.runCompletionStream.mockResolvedValue({ ok: true, text: "done" });
+  });
+
+  it("选项未开启素材输入时 /stream 带 refs 返回 422 agent.input_unavailable，不落消息不建流", async () => {
+    mocks.resolveSubmitTarget.mockResolvedValue({ summary: { textCapabilities: caps() } });
+    const response = await router.request("/api/agent/sessions/1/stream", {
+      method: "POST",
+      body: JSON.stringify({
+        content: "看图",
+        refImages: ["https://cdn.test/a.png"],
+        projectId: "pA",
+      }),
+      headers: { "Content-Type": "application/json" },
+    });
+    expect(response.status).toBe(422);
+    expect(response.headers.get("Content-Type")).toContain("application/json");
+    expect(await response.json()).toMatchObject({ error: "agent.input_unavailable" });
+    expect(mocks.createMessage).not.toHaveBeenCalled();
+    expect(mocks.runCompletionStream).not.toHaveBeenCalled();
+  });
+
+  it("选项开启且数量满足时 /stream 正常进入补全链路，持久化三类引用", async () => {
+    mocks.resolveSubmitTarget.mockResolvedValue({ summary: { textCapabilities: caps(2, 1, 1) } });
+    const response = await router.request("/api/agent/sessions/1/stream", {
+      method: "POST",
+      body: JSON.stringify({
+        content: "看图",
+        refImages: ["https://cdn.test/a.png"],
+        refVideos: ["https://cdn.test/v.mp4"],
+        refAudios: ["https://cdn.test/a.mp3"],
+        thinkingLevel: "high",
+        projectId: "pA",
+      }),
+      headers: { "Content-Type": "application/json" },
+    });
+    expect(response.status).toBe(200);
+    await vi.waitFor(() => expect(mocks.runCompletionStream).toHaveBeenCalledTimes(1));
+    expect(mocks.createMessage).toHaveBeenCalledWith(expect.objectContaining({
+      role: "user",
+      refImages: ["https://cdn.test/a.png"],
+      refVideos: ["https://cdn.test/v.mp4"],
+      refAudios: ["https://cdn.test/a.mp3"],
+    }));
+    expect(mocks.runCompletionStream).toHaveBeenCalledWith(expect.objectContaining({
+      thinkingLevel: "high",
+    }));
+  });
+});
+
 describe("Agent 会话标题契约", () => {
   it.each([101])("创建会话标题超过 100 码元返回 422", async (length) => {
     const response = await router.request("/api/agent/sessions", {
@@ -525,5 +601,173 @@ describe("Agent 会话标题契约", () => {
     expect(response.status).toBe(200);
     await vi.waitFor(() => expect(mocks.runCompletionStream).toHaveBeenCalledTimes(1));
     expect(mocks.renameSession).not.toHaveBeenCalled();
+  });
+});
+
+describe("生成方式（用户默认 + 会话覆盖）", () => {
+  it("GET 未指定会话返回用户默认值", async () => {
+    mocks.getUserGenerationMode.mockResolvedValue("auto");
+    const response = await router.request("/api/agent/generation-mode", { method: "GET" });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ data: { mode: "auto", source: "user" } });
+  });
+
+  it("GET 指定会话时优先返回会话覆盖值", async () => {
+    mocks.getUserGenerationMode.mockResolvedValue("manual");
+    mocks.getSession.mockResolvedValue({ id: 7, userId: "01900000-0000-7000-8000-000000000001", agentGenerationMode: "auto" });
+    const response = await router.request("/api/agent/generation-mode?sessionId=7", { method: "GET" });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ data: { mode: "auto", source: "session" } });
+  });
+
+  it("PUT 无 sessionId 更新用户默认值", async () => {
+    const response = await router.request("/api/agent/generation-mode", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "auto" }),
+    });
+    expect(response.status).toBe(200);
+    expect(mocks.setUserGenerationMode).toHaveBeenCalledWith("01900000-0000-7000-8000-000000000001", "auto");
+  });
+
+  it("PUT 带 sessionId 写入会话覆盖", async () => {
+    mocks.getSession.mockResolvedValue({ id: 7, userId: "01900000-0000-7000-8000-000000000001" });
+    const response = await router.request("/api/agent/generation-mode", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "auto", sessionId: 7 }),
+    });
+    expect(response.status).toBe(200);
+    expect(mocks.setSessionGenerationMode).toHaveBeenCalledWith(7, "01900000-0000-7000-8000-000000000001", "auto");
+  });
+
+  it("流式请求按会话覆盖值冻结 toolScope，忽略客户端伪造字段", async () => {
+    mocks.getSession.mockResolvedValue({
+      id: 7,
+      userId: "01900000-0000-7000-8000-000000000001",
+      projectId: null,
+      agentGenerationMode: "auto",
+    });
+    mocks.listMessages.mockResolvedValue([]);
+    mocks.runCompletionStream.mockResolvedValue({ ok: true, text: "hi", toolCalls: undefined });
+    const response = await router.request("/api/agent/sessions/7/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content: "hi", generationMode: "manual" }),
+    });
+    expect(response.status).toBe(200);
+    await response.text();
+    await vi.waitFor(() => expect(mocks.runCompletionStream).toHaveBeenCalled());
+    expect(mocks.runCompletionStream.mock.calls.at(-1)?.[0]).toMatchObject({
+      toolScope: { canvas: true, generationMode: "auto" },
+    });
+  });
+});
+
+describe("工具参数校验与读取收敛", () => {
+  it("非法参数不下发客户端执行，返回带 schema 与示例的错误结果并继续补全", async () => {
+    mocks.getSession.mockResolvedValue({ id: 7, userId: "01900000-0000-7000-8000-000000000001", projectId: null });
+    mocks.listMessages.mockResolvedValue([{ role: "user", content: "生成图片" }]);
+    mocks.runCompletionStream
+      .mockResolvedValueOnce({
+        ok: true,
+        text: "",
+        toolCalls: [{ id: "c1", name: "canvas_apply_ops", args: { ops: [] } }],
+      })
+      .mockResolvedValueOnce({ ok: true, text: "已修正", toolCalls: undefined });
+
+    const response = await router.request("/api/agent/sessions/7/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content: "生成图片" }),
+    });
+    expect(response.status).toBe(200);
+    const body = await response.text();
+    expect(body).toContain("invalid_tool_arguments");
+    expect(body).toContain("exampleArguments");
+    expect(body).toContain("parameters");
+    expect(mocks.createMessage).toHaveBeenCalledWith(expect.objectContaining({
+      role: "tool", toolCallId: "c1", content: expect.stringContaining("invalid_tool_arguments"),
+    }));
+    expect(mocks.runCompletionStream).toHaveBeenCalledTimes(2);
+  });
+
+  it("调用未加载的 canvas_ops 工具时返回 suggestedGroups 并提示先加载", async () => {
+    mocks.getSession.mockResolvedValue({ id: 7, userId: "01900000-0000-7000-8000-000000000001", projectId: null });
+    mocks.listMessages.mockResolvedValue([{ role: "user", content: "删除节点" }]);
+    mocks.runCompletionStream
+      .mockResolvedValueOnce({
+        ok: true,
+        text: "",
+        toolCalls: [{ id: "c1", name: "canvas_delete_nodes", args: { intent: "删除", snapshotHash: "h", nodeIds: ["n1"] } }],
+      })
+      .mockResolvedValueOnce({ ok: true, text: "请先加载", toolCalls: undefined });
+
+    const response = await router.request("/api/agent/sessions/7/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content: "删除节点" }),
+    });
+    expect(response.status).toBe(200);
+    const body = await response.text();
+    expect(body).toContain("suggestedGroups");
+    expect(body).toContain("canvas_ops");
+    expect(body).toContain("load_tool_group");
+    expect(mocks.createMessage).toHaveBeenCalledWith(expect.objectContaining({
+      role: "tool", toolCallId: "c1", content: expect.stringContaining("suggestedGroups"),
+    }));
+  });
+
+  it("load_tool_group 成功后服务端续轮 toolScope 携带 loadedGroups", async () => {
+    const loadCall = { role: "assistant", content: "", toolCalls: [{ id: "c1", name: "load_tool_group", args: { intent: "加载", groups: ["canvas_ops"] } }] };
+    const loadResult = { role: "tool", content: JSON.stringify({ loaded: ["canvas_ops"], alreadyLoaded: [] }), toolCallId: "c1" };
+    mocks.getSession.mockResolvedValue({ id: 7, userId: "01900000-0000-7000-8000-000000000001", projectId: null });
+    mocks.listMessages
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ role: "user", content: "整理节点" }, loadCall as never, loadResult as never]);
+    mocks.runCompletionStream
+      .mockResolvedValueOnce({
+        ok: true,
+        text: "",
+        toolCalls: [{ id: "c1", name: "load_tool_group", args: { intent: "加载", groups: ["canvas_ops"] } }],
+      })
+      .mockResolvedValueOnce({ ok: true, text: "已加载", toolCalls: undefined });
+
+    const response = await router.request("/api/agent/sessions/7/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content: "整理节点" }),
+    });
+    expect(response.status).toBe(200);
+    await response.text();
+    await vi.waitFor(() => expect(mocks.runCompletionStream).toHaveBeenCalledTimes(2));
+    expect(mocks.runCompletionStream.mock.calls[1]?.[0]).toMatchObject({
+      toolScope: { loadedGroups: ["canvas_ops"] },
+    });
+  });
+
+  it("当前回合只读调用达到阈值后，续轮 toolScope 临时隐藏只读工具", async () => {
+    const history = [{ role: "user", content: "看看画布" }];
+    for (let i = 0; i < 6; i++) {
+      history.push(
+        { role: "assistant", content: "", toolCalls: [{ id: `r${i}`, name: "canvas_get_state", args: { intent: "读取画布" } }] } as never,
+        { role: "tool", content: "{}", toolCallId: `r${i}` } as never,
+      );
+    }
+    mocks.getSession.mockResolvedValue({ id: 7, userId: "01900000-0000-7000-8000-000000000001", projectId: null });
+    mocks.listMessages.mockResolvedValue(history);
+    mocks.runCompletionStream.mockResolvedValue({ ok: true, text: "好", toolCalls: undefined });
+
+    const response = await router.request("/api/agent/sessions/7/tool-result", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ results: [{ toolCallId: "r5", result: "{}" }] }),
+    });
+    expect(response.status).toBe(200);
+    await response.text();
+    await vi.waitFor(() => expect(mocks.runCompletionStream).toHaveBeenCalled());
+    expect(mocks.runCompletionStream.mock.calls.at(-1)?.[0]).toMatchObject({
+      toolScope: { hideReadTools: true },
+    });
   });
 });

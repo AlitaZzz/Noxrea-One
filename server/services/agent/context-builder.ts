@@ -8,6 +8,7 @@
  * 旧工具轮的 tool_calls / tool 结果不回放（其中的 id 与选择状态早已过期）。
  */
 
+import { canvasCapabilitySetHash } from "@leosa/shared/canvas-capabilities";
 import { isRecord } from "@leosa/shared/object";
 
 import type { ProtocolToolCall } from "@server/services/platform/protocols";
@@ -17,6 +18,8 @@ export type AgentMessage = {
   role: string;
   content: string;
   images?: string[];
+  videos?: string[];
+  audios?: string[];
   toolCalls?: ProtocolToolCall[];
   toolCallId?: string;
 };
@@ -26,6 +29,8 @@ export interface IncomingMessage {
   role: string;
   content: string;
   images?: string[];
+  videos?: string[];
+  audios?: string[];
   toolCalls?: ProtocolToolCall[];
   toolCallId?: string;
 }
@@ -36,6 +41,9 @@ export interface HistoryMessage {
   content: string;
   toolCallId?: string | null;
   toolName?: string | null;
+  refImages?: string[] | null;
+  refVideos?: string[] | null;
+  refAudios?: string[] | null;
   /** assistant 消息携带的工具调用（仅当前轮 tool 结果的应答会被回填，其余不回放） */
   toolCalls?: Array<{ id: string; name: string; args: Record<string, unknown> }> | null;
 }
@@ -47,12 +55,12 @@ const BASE_IDENTITY = {
   content:
     "你是 **Leosa 画布助手**，运行在用户的 React Flow 创意画布上，通过工具直接操作画布节点。\n\n" +
     "你的能力：\n" +
-    "- 查看并理解画布上已有的节点、连线与当前视口（画布状态会以 JSON 注入）\n" +
-    "- 随时调用 get_canvas_state 读取画布最新名册，用 get_node_detail 读取节点完整内容（正文/提示词，拿不准时先读再操作）\n" +
-    "- 创建文本 / 图片 / 视频 / 音频 / 导演台节点，可批量创建并连线（编组由用户在画布中通过选区操作完成）\n" +
-    "- 更新、删除、复制节点，删除连线，移动、选中节点，整理布局，控制视口\n" +
-    "- 图片/视频节点只会被预填生成提示词，内容生成由用户自行触发——你无法直接生成图片/视频成品\n\n" +
-    "与用户交流用简洁的 markdown；操作完成后必须调用 message_user 说明结果。",
+    "- 查看画布名册与节点完整内容；通过 canvas_list_capabilities 查询节点类型、可读写字段与已暴露动作\n" +
+    "- 用 canvas_apply_ops 批量创建 / 更新 / 连接节点；高级画布操作工具默认未加载，需要时先调用 load_tool_group 加载 canvas_ops 组\n" +
+    "- 用 canvas_node_action 执行能力卡中已暴露的节点动作\n" +
+    "- 自动生成方式下：用户要求创建 / 生成图片或视频时，创建或更新媒体节点后直接调用 media_generate 提交生成任务，并用 media_get_task 查询结果；手动生成方式下只能预填提示词\n" +
+    "- 需要用户选择时用 ask_user；完成后必须调用 message_user 说明结果\n\n" +
+    "与用户交流用简洁的 markdown。",
 };
 
 // Layer 2: 工具使用规则（system 角色）
@@ -61,24 +69,28 @@ const TOOL_GUIDANCE = {
   role: "system" as const,
   content:
     "## 工具使用规则\n" +
-    "1. 画布状态里的节点 id 是唯一凭证：更新 / 连线 / 删除都必须引用当前画布状态或工具结果中真实存在的 id，" +
-    "不要凭空捏造，也不要使用历史消息里出现过的旧 id（节点可能已被删除或重建）。\n" +
-    "2. 画布状态以紧邻当前消息注入的最新快照为唯一权威：历史消息里任何「选中了 X」「节点内容是 Y」的描述都已过期，不要引用；对状态拿不准时再调用 get_canvas_state。\n" +
-    "3. 用户询问画布当前状态类问题（有哪些节点、当前选中了什么、某节点的位置/尺寸/连线）时，直接依据最新注入的快照回答；" +
-    "快照带 truncated 标记或你不确定时，先调用 get_canvas_state 核实。\n" +
-    "4. 注入的画布名册不含节点内容（正文与提示词）。凡涉及节点内容的读取、总结、引用或修改，" +
-    "必须先调用 get_node_detail 读取完整内容（可批量传多个 nodeIds），不要凭节点标题猜测内容，也不要对截断的旧摘要做编辑。\n" +
-    "5. 修改已有内容优先用 update_node，而不是删除重建；连接已有节点用 connect_nodes。\n" +
-    "6. create_node 支持一次批量创建任意数量的节点，全部条目放在一次调用里，不要分批；同批次连线可用序号（\"1\"）引用同批节点。\n" +
-    "7. create_node 已按批次自动排布新节点，创建后无需再排版；仅当需要重排画布上已有内容时调用 arrange_canvas，不要手动计算节点坐标。需要展示某节点时用 set_viewport 或 select_nodes。\n" +
-    "8. 一轮内如需多个工具调用，按依赖顺序逐轮发起：先创建拿到 id，再连线 / 更新。\n" +
-    "9. 全部操作完成后调用 message_user 简要总结，然后停止——message_user 的内容就是给用户的唯一回复，之后不要输出任何文字。\n" +
-    "   总结不超过 3 句；不要复述 prompt/content 全文，不要罗列提示词要点，给一句下一步建议即可。\n" +
-    "10. 工具执行失败时，阅读错误信息修正参数重试一次；仍失败则用 message_user 告知用户，不要无限重试。" +
-    "如实汇报工具结果，不要编造或假设操作已成功。\n" +
-    "11. delete_nodes / delete_edges / arrange_canvas 提交后会先向用户请求确认（删除类可逐条勾选要执行的目标）：用户确认才执行，拒绝时结果是「用户拒绝了此操作」——" +
-    "此时不要换方式重试或绕过，直接用 message_user 询问用户的顾虑即可。\n" +
-    "12. 每次调用工具时 intent 字段必填：用一句中文（10~30 字，动词开头）说明这次操作要做什么，会原样展示给用户，不要写工具名或参数细节。",
+    "1. 画布状态里的节点 id 是唯一凭证：更新 / 连线 / 删除都必须引用当前画布状态或工具结果中真实存在的 id，不要凭空捏造。\n" +
+    "2. 画布名册已随每条消息注入（含 snapshotHash、节点、连线、选区、视口），它是当前权威状态。不要习惯性反复调用 canvas_get_state：只有快照被截断、写操作返回 canvas.snapshot_stale、或你需要确认最新状态时才重新读取。同一轮内已经读过的节点内容 / 能力卡会保留在上下文中，不要重复调用 canvas_get_node_detail / canvas_list_capabilities。\n" +
+    "3. 写操作（canvas_apply_ops、canvas_node_action 写类动作、canvas_delete_nodes、canvas_delete_edges、canvas_duplicate_node、canvas_move_node、canvas_arrange、media_generate）必须携带最近一次 canvas_get_state / 工具结果返回的 snapshotHash；过期会返回 canvas.snapshot_stale，此时重新读取画布后再操作。写成功后工具结果会返回新的 snapshotHash，后续写入直接使用新值。\n" +
+    "4. 注入的画布名册不含节点内容（正文与提示词）。涉及节点内容的读取、总结、引用或修改，必须先调用 canvas_get_node_detail；不要凭标题猜测内容。\n" +
+    "5. 修改已有内容用 canvas_apply_ops 的 update_node；连线用 connect_nodes；新建节点用 add_node。不要用删除重建代替更新。连接方向是数据流：已有参考图节点是来源，新生成节点是目标，必须 fromNodeId=参考节点、toNodeId=新节点，不能反过来。\n" +
+    "6. canvas_apply_ops 的 ops 是数组，每个元素是扁平对象：op（add_node / update_node / connect_nodes）、kind（add_node 必填：text / image / video / audio / director / timeline）、nodeId（update_node 必填）、title、content（仅 text）、prompt（image / video / audio）、params、fromNodeId / toNodeId（connect_nodes 必填：显式来源 → 目标方向）。add_node 不支持连线，连线用独立的 connect_nodes 操作。\n" +
+    "   正确示例：{\"intent\":\"新建哥特女孩图片节点\",\"snapshotHash\":\"<canvas_get_state 返回的 snapshotHash>\",\"ops\":[{\"op\":\"add_node\",\"kind\":\"image\",\"title\":\"哥特女孩\",\"prompt\":\"哥特风格女孩，黑色长裙\"}]}。\n" +
+    "   连线示例：已有参考图片节点 img1 作为上游生成新图片节点 img2：{\"op\":\"connect_nodes\",\"fromNodeId\":\"img1\",\"toNodeId\":\"img2\"}。\n" +
+    "   params 的键名固定：image 用 quality / resolution / ratio / n；video 用 resolution / ratio / seconds / generateAudio / videoMode（时长是 seconds，不是 duration）。例：{\"ratio\":\"9:16\",\"seconds\":5}。\n" +
+    "   不要使用 type / label / x / y / src / metadata 等未声明字段；位置调整用 canvas_move_node，删除用 canvas_delete_nodes（若不在当前工具列表，先调用 load_tool_group 加载 canvas_ops 组）。\n" +
+    "7. 生成流程：\n" +
+    "   - 自动生成方式下（media_generate 可用）：用户提出创建 / 生成 / 画一张图片或视频（包括「创建一个 cosplayer」这类说法）时，先用 canvas_apply_ops 创建或更新对应 image / video 节点并填写 prompt 与 title，然后必须继续调用 media_generate 提交生成任务，再用 message_user 告知任务已提交；不要停在预填提示词让用户手动点生成，也不要先扫描或逐个读取已有节点。\n" +
+    "   - 基于已有图片 / 选中图片节点做参考生成（如「把这个生成三视图」「参考这张图画一张」）：新节点创建后，调用 media_generate 时把参考图片节点 id 按引用顺序传入 referenceNodeIds；执行层会自动建立「参考节点 → 新生成节点」的连线并写入参考顺序，不需要再用 connect_nodes 连参考边。\n" +
+    "   - 例外：用户明确说「只创建节点」「先不要生成」「只预填提示词」「只改提示词 / 参数」时，不调用 media_generate；节点正在生成中时也不要重复提交。\n" +
+    "   - 手动生成方式下（没有 media_generate 工具）：只创建节点并预填提示词；若基于已有参考图，用 canvas_apply_ops 的 connect_nodes 显式连线（fromNodeId=参考节点、toNodeId=新节点），然后 message_user 告知已创建并预填提示词，由用户自行点击生成。\n" +
+    "   - 提交生成后用 media_get_task 查询任务结果。\n" +
+    "8. canvas_apply_ops 单次最多 50 个操作，整批事务执行；创建新节点会自动排布，不需要 x / y。仅当需要重排已有内容时调用 canvas_arrange；需要展示某节点时用 canvas_set_viewport 或 canvas_select_nodes（这些高级工具属于 canvas_ops 组，未加载时先调用 load_tool_group）。\n" +
+    "9. 一轮内如需多个工具调用，按依赖顺序逐轮发起：先创建拿到 id，再连线 / 更新。全部操作完成后调用 message_user 简要总结（不超过 3 句），然后停止；message_user 的内容就是给用户的唯一回复。\n" +
+    "10. 工具结果如果包含 invalid_tool_arguments：本次调用未执行，请阅读 parameters 与 exampleArguments 修正参数后重试一次，不要重复提交相同错误参数；如果包含 suggestedGroups，先调用 load_tool_group 加载提示的工具组后重试；如果包含 cacheReplay 或 readLoopGuard：不要再次读取，直接使用已有结果继续或执行写操作。\n" +
+    "11. 如果只读工具暂时不可用（读取收敛），说明本轮读取已足够：请基于已有信息直接执行写操作、ask_user 或 message_user，不要尝试绕过。\n" +
+    "12. 每次调用工具时 intent 字段必填：用一句中文（10~30 字，动词开头）说明这次操作要做什么。如实汇报工具结果，不要编造成功。\n" +
+    "13. 工具组渐进加载：默认可用 canvas_get_state / canvas_get_node_detail / canvas_list_capabilities / canvas_apply_ops、media_get_task（自动生成模式下还有 media_generate）与全局控制工具。需要删除节点、删除连线、复制、移动、整理、视口聚焦、选中节点或执行节点动作时，先调用 load_tool_group 传入 groups:[\"canvas_ops\"]；加载成功后下一轮才可使用这些工具，不要重复加载已加载组。",
 };
 
 /** 画布状态快照注入消息的最大长度（结构性截断，防 token 爆炸） */
@@ -127,7 +139,7 @@ function structurallyTruncateCanvas(
   if (edgeLimit < edges.length) parts.push(`${edges.length - edgeLimit} 条连线未列出`);
   if (selectionNote) parts.push(selectionNote);
   if (parts.length > 0) {
-    note = `画布过大，已截断：${parts.join("，")}。需要完整列表时调用 get_canvas_state 逐段核实。`;
+    note = `画布过大，已截断：${parts.join("，")}。需要完整列表时调用 canvas_get_state 逐段核实。`;
     trimmed = { ...trimmed, truncated: note };
   }
 
@@ -155,12 +167,13 @@ export function buildCanvasSystem(canvasState: unknown): string | null {
   }
   if (!json || json === "{}" || json === "[]") return null;
   return (
+    `## 能力集\n节点能力集哈希：${canvasCapabilitySetHash()}（能力细节按需调用 canvas_list_capabilities 查询）\n\n` +
     "## 当前画布状态（节点名册）\n```json\n" + json + "\n```\n" +
     "字段说明：本名册只含节点的结构性信息（id/类型/位置/尺寸/标题），不含节点内容（正文 content 与提示词 prompt）；" +
-    "需要节点完整内容时调用 get_node_detail 读取，不要凭标题猜测内容。" +
+    "需要节点完整内容时调用 canvas_get_node_detail 读取，不要凭标题猜测内容。" +
     "selection 数组与节点上的 selected: true 是此刻的最新选择。" +
     "本快照紧邻当前用户消息注入，是画布状态的唯一权威依据：历史消息中出现过的选择、坐标与内容描述一律视为已过期，不要引用；" +
-    "只有当快照带 truncated 截断标记时，才需要调用 get_canvas_state 补全。"
+    "只有当快照带 truncated 截断标记时，才需要调用 canvas_get_state 补全。"
   );
 }
 
@@ -210,58 +223,86 @@ export function buildAgentMessages(opts: {
   userActionSystem?: string | null;
 }): AgentMessage[] {
   const { history, incoming, canvasSystem, userActionSystem } = opts;
-
   const messages: AgentMessage[] = [BASE_IDENTITY, TOOL_GUIDANCE];
 
-  // 历史瘦身：只回放文本对话。旧工具轮的 tool_calls 与 tool 结果不回放——
-  // 其中的节点 id、选择状态早已过期，是模型引用错误 id / 旧选择的主要来源。
-  // 唯一例外：当前轮 incoming 工具结果所应答的 assistant tool_calls 必须保留，
-  // 否则上游会以「tool 结果缺少对应的 tool_calls」拒绝整次请求。
+  // 旧回合瘦身：只回放文本对话。旧工具轮的 tool_calls 与 tool 结果不回放——
+  // 其中的节点 id、选择状态早已过期。但**当前用户回合内**的读 / 写工具结果必须保留：
+  // 否则模型下一轮就“忘记”刚读到的节点内容与能力卡，会反复读取直到轮数上限。
+  const hasIncomingUser = incoming.some((m) => m.role === "user");
+  let currentStart = -1;
+  if (!hasIncomingUser) {
+    for (let i = history.length - 1; i >= 0; i--) {
+      if (history[i].role === "user") {
+        currentStart = i;
+        break;
+      }
+    }
+  }
+  const oldHistory = currentStart >= 0 ? history.slice(0, currentStart) : history;
+  const currentHistory = currentStart >= 0 ? history.slice(currentStart) : [];
+
+  const oldMessages: AgentMessage[] = [];
+  for (const m of oldHistory) {
+    if (m.role === "tool") continue;
+    const msg: AgentMessage = { role: m.role, content: m.content };
+    if (msg.role === "assistant" && !msg.content) continue;
+    oldMessages.push(msg);
+  }
+
+  // 当前回合内已有结果（历史里的 tool 消息 + 本次 incoming tool 结果）的调用才保留，
+  // 避免悬空 tool_calls 被上游拒绝。
   const incomingToolIds = new Set(
     incoming.filter((m) => m.role === "tool" && m.toolCallId).map((m) => m.toolCallId as string),
   );
+  const historyToolIds = new Set(
+    currentHistory.filter((m) => m.role === "tool" && m.toolCallId).map((m) => m.toolCallId as string),
+  );
+  const answeredIds = new Set([...historyToolIds, ...incomingToolIds]);
 
-  const historyMessages: AgentMessage[] = [];
-  for (const m of history) {
-    if (m.role === "tool") continue;
-    const msg: AgentMessage = { role: m.role, content: m.content };
-    if (m.role === "assistant" && m.toolCalls?.length && incomingToolIds.size > 0) {
-      // 只保留当前轮有结果应答的调用，防止悬空 tool_calls 被上游拒绝
-      const answered = m.toolCalls.filter((t) => incomingToolIds.has(t.id));
-      if (answered.length > 0) msg.toolCalls = answered;
+  const currentMessages: AgentMessage[] = [];
+  for (const m of currentHistory) {
+    if (m.role === "tool") {
+      if (m.toolCallId && answeredIds.has(m.toolCallId)) {
+        currentMessages.push({ role: "tool", content: m.content, ...(m.toolCallId ? { toolCallId: m.toolCallId } : {}) });
+      }
+      continue;
     }
-    // 工具轮 assistant 常无正文：剥离 toolCalls 后成空壳，跳过避免噪音
+    const msg: AgentMessage = { role: m.role, content: m.content };
+    if (m.refImages?.length) msg.images = m.refImages;
+    if (m.refVideos?.length) msg.videos = m.refVideos;
+    if (m.refAudios?.length) msg.audios = m.refAudios;
+    if (m.role === "assistant" && m.toolCalls?.length) {
+      const kept = m.toolCalls.filter((t) => answeredIds.has(t.id));
+      if (kept.length > 0) msg.toolCalls = kept;
+    }
     if (msg.role === "assistant" && !msg.content && !msg.toolCalls) continue;
-    historyMessages.push(msg);
+    currentMessages.push(msg);
   }
 
-  // 画布快照放在历史之后、当前消息之前（而不是最开头）：
-  // 历史里「你当前选中了 X」之类的旧状态描述离当前问题更近，
-  // 弱模型会按近因偏好抄历史旧答案而无视开头的快照——
-  // 把唯一权威的最新快照紧贴当前消息注入， 近因偏好反而成为正确性来源。
-  // 但工具续轮时历史末尾保留了带 tool_calls 的 assistant 消息，其后必须紧跟
-  // tool 结果消息（上游协议要求）；system 快照必须插在该 assistant 之前。
   const systemMessages: AgentMessage[] = [];
-  if (canvasSystem) {
-    systemMessages.push({ role: "system", content: canvasSystem });
-  }
-  if (userActionSystem) {
-    systemMessages.push({ role: "system", content: userActionSystem });
-  }
-  const toolCallAnchorIndex = historyMessages.findIndex((m) => m.toolCalls?.length);
-  if (toolCallAnchorIndex >= 0) {
-    historyMessages.splice(toolCallAnchorIndex, 0, ...systemMessages);
-    messages.push(...historyMessages);
-  } else {
-    messages.push(...historyMessages, ...systemMessages);
-  }
+  if (canvasSystem) systemMessages.push({ role: "system", content: canvasSystem });
+  if (userActionSystem) systemMessages.push({ role: "system", content: userActionSystem });
 
-  // 当前轮消息
+  // system 快照放在旧历史之后、当前回合首个 tool_calls assistant 之前
+  // （上游协议要求 assistant tool_calls 后紧跟 tool 结果）。
+  const toolCallAnchorIndex = currentMessages.findIndex((m) => m.toolCalls?.length);
+  if (toolCallAnchorIndex >= 0) {
+    currentMessages.splice(toolCallAnchorIndex, 0, ...systemMessages);
+  } else if (currentMessages.length > 0) {
+    currentMessages.push(...systemMessages);
+  } else {
+    currentMessages.push(...systemMessages);
+  }
+  messages.push(...oldMessages, ...currentMessages);
+
+  // 当前轮消息（用户消息 / 尚未落库的工具结果）
   messages.push(
     ...incoming.map((m) => ({
       role: m.role,
       content: m.content,
       ...(m.images?.length ? { images: m.images } : {}),
+      ...(m.videos?.length ? { videos: m.videos } : {}),
+      ...(m.audios?.length ? { audios: m.audios } : {}),
       ...(m.toolCalls?.length ? { toolCalls: m.toolCalls } : {}),
       ...(m.toolCallId ? { toolCallId: m.toolCallId } : {}),
     })),

@@ -16,6 +16,7 @@ export interface AgentSessionDto {
 export interface AgentMessageDto {
   role: string;
   content: string;
+  reasoning?: string | null;
   toolCallId?: string;
   toolName?: string;
   toolCalls?: Array<{ id: string; name: string; label?: string; args?: Record<string, unknown> }>;
@@ -86,6 +87,9 @@ export async function streamAgent(opts: StreamAgentOptions): Promise<Response> {
   const body: Record<string, unknown> = { content: opts.content };
   if (opts.projectId != null) body.projectId = opts.projectId;
   if (opts.refImages?.length) body.refImages = opts.refImages;
+  if (opts.refVideos?.length) body.refVideos = opts.refVideos;
+  if (opts.refAudios?.length) body.refAudios = opts.refAudios;
+  if (opts.thinkingLevel) body.thinkingLevel = opts.thinkingLevel;
   if (opts.canvasState !== undefined) body.canvasState = opts.canvasState;
   if (opts.userActions !== undefined) body.userActions = opts.userActions;
   return apiStream(`/api/agent/sessions/${opts.sessionId}/stream${agentStreamQuery(opts)}`, {
@@ -108,10 +112,33 @@ export async function submitToolResults(opts: ToolResultOptions): Promise<Respon
         ...(opts.projectId != null ? { projectId: opts.projectId } : {}),
         ...(opts.canvasState !== undefined ? { canvasState: opts.canvasState } : {}),
         ...(opts.userActions !== undefined ? { userActions: opts.userActions } : {}),
+        ...(opts.thinkingLevel ? { thinkingLevel: opts.thinkingLevel } : {}),
       }),
       signal: opts.signal,
     },
   );
+}
+
+// ── 生成方式（服务端解析用户默认 + 会话覆盖） ──
+
+export interface AgentGenerationModeState {
+  mode: "manual" | "auto";
+  source: "user" | "session";
+}
+
+export async function getGenerationMode(sessionId?: number): Promise<AgentGenerationModeState> {
+  const query = sessionId !== undefined ? `?sessionId=${sessionId}` : "";
+  return api<AgentGenerationModeState>(`/api/agent/generation-mode${query}`);
+}
+
+export async function setGenerationMode(
+  mode: "manual" | "auto",
+  sessionId?: number,
+): Promise<AgentGenerationModeState> {
+  return api<AgentGenerationModeState>("/api/agent/generation-mode", {
+    method: "PUT",
+    body: JSON.stringify(sessionId !== undefined ? { mode, sessionId } : { mode }),
+  });
 }
 
 /** Agent 接口命名空间。 */
@@ -123,4 +150,6 @@ export const agentApi = {
   renameSession,
   streamAgent,
   submitToolResults,
+  getGenerationMode,
+  setGenerationMode,
 };

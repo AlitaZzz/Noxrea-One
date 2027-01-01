@@ -7,6 +7,7 @@
  * 丢一步撤销历史。孤儿任务由 submitWithOwner 检测 owner 失效后主动取消。
  */
 import { generationApi } from "@/features/canvas/api/generation-api";
+import { popPreGenSnapshot, preGenHistoryOrigin } from "@/features/canvas/shared/pre-gen-history";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { transformActiveNodeSnapshots } from "@/features/canvas/stores/history-recorder";
 import {
@@ -14,8 +15,6 @@ import {
   useHistoryStore,
 } from "@/features/canvas/stores/history-store";
 import type { MediaGenFields } from "@/features/canvas/types";
-
-import { popPreGenSnapshot, preGenHistoryOrigin } from "./use-generation-submit";
 
 interface CancelGenerationOptions {
   nodeId: string;

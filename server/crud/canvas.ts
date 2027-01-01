@@ -9,7 +9,7 @@ import { Prisma, type CanvasProject } from "@server/core/database/generated/clie
 import { withTransaction, type DbTx } from "@server/core/database/transaction";
 import { withUserWriteTx } from "./user-write-lock";
 import { newId } from "@server/utils/id";
-import { CANVAS_MUTATION_RECEIPT_TTL_MS } from "@leosa/shared/canvas-operations";
+import { CANVAS_MUTATION_RECEIPT_TTL_MS } from "@leosa/shared/canvas-document-ops";
 import { deriveCanvasSummary, toProjectSummary } from "@server/utils/canvas-summary";
 import { removeSourceFileRefsTx } from "./file-ref-ledger";
 import { stringifyJson, parseJsonObject } from "./json-column";

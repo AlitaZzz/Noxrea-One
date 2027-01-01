@@ -1,8 +1,10 @@
 # Canvas Operations Convergence（画布操作目标值幂等收敛）
 
-状态：已实现
+状态：已废弃
 
 决策记录：2026-12-29 起草；同日按用户要求完成架构复审（不保留向后兼容、不考虑工作量、根因方案）：删除全局 `baseRevision` 与旧冲突语义，修订 `remove_node` 级联、no-op revision、行锁串行化与任务字段边界。2026-12-29 用户回复「确认方案」，确认本文与文末三项已确认事项，状态由待确认改为已确认并开始实现；实现完成后同步修订 [canvas-save-operations-sync.md](canvas-save-operations-sync.md) 规则 3、4、5、6 的对应条款。2026-12-30 按用户明确指示完成预览走查后状态改为已实现。
+
+> 替代说明（2026-12-31）：本 Spec 的 operations 写协议已由 [canvas-agent-architecture.md](canvas-agent-architecture.md) 规则 4.6、4.7、5.3 取代（统一写协议信封新增 `baseRevision` / `snapshotHash`，过期返回 `canvas.snapshot_stale`）；本文仅保留服务端逐操作目标值收敛、回执与行锁语义的历史记录，不再作为协议契约权威。
 
 ## 目标
 

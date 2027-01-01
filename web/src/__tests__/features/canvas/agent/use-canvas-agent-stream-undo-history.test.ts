@@ -5,7 +5,7 @@
  * 编辑入栈按时间自然交错，栈序始终单调；回合未产生任何画布变更时 popIfTop
  * 补偿弹出，不留无效撤销步。
  *
- * canvas-store / history-store / 工具执行器走真实实现（move_node 执行器经
+ * canvas-store / history-store / 工具执行器走真实实现（canvas_move_node 执行器经
  * skipHistory 写入），仅 mock 网络层与会话管理。
  * @vitest-environment jsdom
  */
@@ -41,6 +41,7 @@ vi.mock("@/features/canvas/agent/hooks/use-agent-sessions", () => ({
 }));
 
 import { useCanvasAgentStream } from "@/features/canvas/agent/hooks/use-canvas-agent-stream";
+import { getCanvasSnapshotHash } from "@/features/canvas/commands/snapshot";
 import { undoAction } from "@/features/canvas/shared/canvas-edit-actions";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { useHistoryStore } from "@/features/canvas/stores/history-store";
@@ -59,9 +60,9 @@ function sseResponse(frames: string[]) {
   return { ok: true, body } as unknown as Response;
 }
 
-/** 回合第一轮：模型给出一个 move_node 工具调用 */
+/** 回合第一轮：模型给出一个 canvas_move_node 工具调用 */
 const moveNodeFrame = (nodeId: string) => {
-  const call = { id: "call-1", name: "move_node", args: JSON.stringify({ nodeId, x: 500, y: 500 }) };
+  const call = { id: "call-1", name: "canvas_move_node", args: JSON.stringify({ nodeId, x: 500, y: 500, snapshotHash: getCanvasSnapshotHash() }) };
   return [`event: done\ndata: ${JSON.stringify({ toolCalls: [call] })}\n\n`];
 };
 
@@ -154,8 +155,8 @@ describe("Agent 回合撤销快照时序", () => {
     useCanvasStore.setState({ nodes: [makeNode("n1"), makeNode("n2")], edges: [] });
     let resolveA!: (r: Response) => void;
     mocks.streamAgent
-      .mockResolvedValueOnce(sseResponse(moveNodeFrame("n1")))
-      .mockResolvedValueOnce(sseResponse(moveNodeFrame("n2")));
+      .mockImplementationOnce(() => Promise.resolve(sseResponse(moveNodeFrame("n1"))))
+      .mockImplementationOnce(() => Promise.resolve(sseResponse(moveNodeFrame("n2"))));
     mocks.submitToolResults
       .mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveA = resolve; }))
       .mockResolvedValueOnce(sseResponse(doneEmptyFrame));

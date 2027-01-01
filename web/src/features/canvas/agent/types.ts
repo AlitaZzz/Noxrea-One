@@ -16,6 +16,9 @@ export interface StreamAgentOptions {
   optionId: string;
   content: string;
   refImages?: string[];
+  refVideos?: string[];
+  refAudios?: string[];
+  thinkingLevel?: string;
   /** 序列化的画布状态快照（随用户消息与工具续轮发送，始终为最新状态） */
   canvasState?: unknown;
   /** 自上一条消息以来用户在画布上的操作 diff（drain 自 user-action-tracker） */
@@ -39,6 +42,7 @@ export interface ToolResultOptions {
   canvasState?: unknown;
   /** 工具续轮等待期间用户对画布的增量操作（对齐 tldraw：多轮期间改动可见） */
   userActions?: unknown;
+  thinkingLevel?: string;
   signal?: AbortSignal;
 }
 
@@ -52,19 +56,20 @@ export interface ToolCallView {
   args: string;
   /** 后台下发的中文展示名（如 创建节点）；缺失时回退到 name */
   label?: string;
-}
-
-/** 确认卡决策落定后的静默结果条（不落库，刷新后消失） */
-export interface ConfirmResultInfo {
-  approved: boolean;
-  executedCount: number;
-  skippedCount: number;
+  /** 执行位置：server 工具由后端执行并回填结果，客户端不执行 */
+  execute?: "client" | "server";
+  /** 工具策略类别（用于只读缓存 / 读取收敛；不按工具名判断） */
+  kind?: "control" | "read" | "write" | "media" | "prepare";
+  /** 已由服务端处理（非法参数 / server 工具），客户端不再执行 */
+  resolved?: boolean;
 }
 
 export interface ChatMessage {
   id: string;
   role: ChatRole;
   content: string;
+  /** assistant 思维链（上游 reasoning 增量；流式与历史回放共用） */
+  reasoning?: string;
   /** assistant 携带的工具调用（用于展示「调用工具」） */
   toolCalls?: ToolCallView[];
   /** role=tool 时对应的 tool_call_id */
@@ -75,8 +80,6 @@ export interface ChatMessage {
   skipped?: boolean;
   /** 本回合生成的消息归属回合 id（回合分组与撤销按钮用；历史加载的旧消息无此字段） */
   turnId?: string;
-  /** role=system 时：确认卡决策结果条 */
-  confirmResult?: ConfirmResultInfo;
   /** 标记该消息为错误（如上游返回错误），用于红色样式展示 */
   error?: boolean;
 }
@@ -90,24 +93,6 @@ export interface AgentToolCall {
   args: Record<string, unknown>;
 }
 
-/** 用户对确认卡的决定（提议-确认流程） */
-export interface ConfirmDecision {
-  approved: boolean;
-  /**
-   * callId → 用户勾选保留的子集；缺省/undefined = 全选原样执行。
-   * delete_edges 用 edgeIndexes（原 edges 数组下标）而非内容匹配，避免重复对歧义。
-   */
-  selections?: Record<string, { nodeIds?: string[]; edgeIndexes?: number[] }>;
-}
-
-/** 待用户确认的工具调用（提议-确认流程：删除类操作先确认再执行） */
-export interface PendingConfirmation {
-  id: string;
-  calls: ToolCallView[];
-  /** 目标节点 id（画布幻影蒙层与视口聚焦用，打开确认卡时算好） */
-  targetNodeIds: string[];
-}
-
 /** 执行单个工具后的结果 */
 export interface AgentToolResult {
   toolCallId: string;
@@ -119,4 +104,22 @@ export interface AgentToolResult {
   failed?: boolean;
   /** 用户未勾选/拒绝而未执行（操作行灰叉「未执行」依据） */
   skipped?: boolean;
+}
+
+/** ask_user 的待回答问卷 */
+export interface PendingQuestion {
+  id: string;
+  toolCallId: string;
+  question: string;
+  options: Array<{ id: string; label: string; description?: string }>;
+  multiple: boolean;
+  allowFreeText: boolean;
+  skippable: boolean;
+}
+
+/** 用户对 ask_user 的回答 */
+export interface QuestionAnswer {
+  skipped: boolean;
+  selected: string[];
+  text?: string;
 }

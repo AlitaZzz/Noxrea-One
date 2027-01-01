@@ -53,6 +53,7 @@ export const ERROR_CODES = [
   "canvas.editor_lease_lost",
   /** 操作基线既不是当前值也不是目标值（字段 / 对象已被第三方改写） */
   "canvas.field_conflict",
+  "canvas.snapshot_stale",
   /** 同一 mutationId 携带了不同的请求内容 */
   "canvas.mutation_id_reused",
   /** operations 的目标节点/连线不存在 */
@@ -93,6 +94,10 @@ export const ERROR_CODES = [
   "agent.session_id_required",
   /** 所选或默认模型 / 线路不可用 */
   "agent.model_unavailable",
+  /** 所选文本模型未开启图片 / 视频 / 音频输入或素材数量超出限制 */
+  "agent.input_unavailable",
+  /** 当前需求与必要上下文超出模型输入预算 */
+  "agent.context_exceeded",
   /** 上游模型调用失败 */
   "agent.upstream_failed",
 
@@ -133,12 +138,16 @@ export const ERROR_CODES = [
   `${GENERATION_ERROR_PREFIX}download_expired`,
   /** 参考素材无法读取或已失效 */
   `${GENERATION_ERROR_PREFIX}reference_unavailable`,
+  /** 文本输入超出模型上下文预算 */
+  `${GENERATION_ERROR_PREFIX}context_exceeded`,
 
   // ── 生成任务接口（同步 HTTP） ──
   /** 所选模型或前台选项当前不可用 */
   "generate.model_unavailable",
   /** 参数字段、视频模式或参考素材不合法 */
   "generate.invalid_params",
+  /** 文本输入超出模型上下文预算 */
+  "generate.context_exceeded",
   /** 任务不存在 */
   "generate.task_not_found",
   /** 任务已处于终态 */
