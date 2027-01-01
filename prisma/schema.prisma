@@ -31,9 +31,13 @@ model User {
   lastLoginAt     DateTime? @map("last_login_at")
   // 头像：引用值为存储 key（列名保持 avatar；旧 URL 值由 key 化数据迁移脚本重写）
   avatarKey       String?   @map("avatar")
+  // Agent 角色入口自定义图片：存储 key；NULL 使用默认角色图
+  agentAvatarKey  String?   @map("agent_avatar_key")
   theme           String    @default("dark") @map("theme")
   language        String    @default("zh") @map("lang")
   isActive        Boolean   @default(true) @map("is_active")
+  // Agent 生成方式默认值：manual（手动生成）| auto（自动生成）；会话可覆盖
+  agentGenerationMode String @default("manual") @map("agent_generation_mode")
   // 存储配额覆盖（字节）：NULL = 跟随全局 storage.quota.default_mb；0 = 不限量（specs/storage/storage-user-quota.md）
   quotaBytes      BigInt?   @map("quota_bytes")
   // 凭据版本号：密码修改时递增，JWT payload 携带签发时的值，
@@ -69,6 +73,7 @@ model GenerationTask {
   executionSnapshot String? @map("execution_snapshot")
   prompt         String    @default("") @map("prompt")
   config         String    @default("{}") @map("config") // JSON TEXT：仅用户参数（含 videoMode）
+  thinkingLevel  String?   @map("thinking_level") // 文本任务思考档位请求意图（auto / deep / off..max）；非文本为 NULL
 
   refImages      String?   @map("ref_images") // JSON TEXT：参考图 key 数组
   refAudios      String?   @map("ref_audios") // JSON TEXT：参考音频 key 数组
@@ -268,7 +273,7 @@ model FileObject {
 model FileRef {
   id         Int      @id @default(autoincrement())
   userId     String   @db.Uuid @map("user_id")
-  sourceType String   @map("source_type") // 来源类型：canvas / asset_item
+  sourceType String   @map("source_type") // 来源类型：canvas / canvas_cover / asset_item / avatar / agent_avatar
   sourceId   String   @map("source_id") // 画布 ID 或资产条目 ID，统一存字符串
   hash       String // SHA256 hex
   count      Int      @default(1) // 来源内部按节点/条目数量统计
@@ -375,6 +380,8 @@ model AgentSession {
   // 关联画布项目的短 ID（与 CanvasProject.id 同为字符串）
   projectId   String?  @map("project_id")
   title       String   @default("New Chat") @map("title")
+  // 会话级生成方式覆盖：NULL = 跟随用户默认
+  agentGenerationMode String? @map("agent_generation_mode")
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @default(now()) @updatedAt @map("updated_at")
 
@@ -395,10 +402,14 @@ model AgentMessage {
   sessionId  Int      @map("session_id")
   role       String   @map("role") // user | assistant | tool
   content    String   @default("") @map("content")
+  // 思维链（上游 reasoning_content / reasoning 增量）；仅 assistant 消息可能有值
+  reasoning  String?  @map("reasoning")
   toolCallId String?  @map("tool_call_id")
   toolName   String?  @map("tool_name")
   toolCalls  String?  @map("tool_calls") // JSON TEXT：assistant 消息的工具调用数组
   refImages  String?  @map("ref_images") // JSON TEXT：参考图 key 数组
+  refVideos  String?  @map("ref_videos") // JSON TEXT：参考视频 key 数组
+  refAudios  String?  @map("ref_audios") // JSON TEXT：参考音频 key 数组
   createdAt  DateTime @default(now()) @map("created_at")
 
   // 关系
@@ -545,6 +556,7 @@ model ChannelModel {
   enabled          Boolean  @default(true) @map("enabled")
   paramSchema      String   @map("param_schema") // JSON TEXT：{ version: 1, fields: ParamField[], customFields?: CustomParamField[], fieldOrder?: string[] }
   videoModes       String?  @map("video_modes") // JSON TEXT：仅 video 非空 { supported, default, limits }
+  textCapabilities String? @map("text_capabilities") // JSON TEXT：仅 text 非空 { version: 1, input, limits, thinking, request }
   executionConfig  String   @map("execution_config") // JSON TEXT：{ version: 1, endpoints, mappings, constants, refDelivery }
   createdAt        DateTime @default(now()) @map("created_at")
   updatedAt        DateTime @default(now()) @updatedAt @map("updated_at")
