@@ -120,7 +120,7 @@
 1. `type` 与 `scope` 使用英文 Conventional Commit 标识；冒号后的描述使用简洁、准确的中文，准确描述本次提交的核心变更。
 2. 推荐格式示例：`refactor(web): 迁移共享 UI 并优化项目卡片`。
 3. 禁止使用“修改代码”“优化一下”“更新内容”等无法体现实际变更的模糊描述。
-4. 禁止包含 AI 署名或 `Co-Authored-By` 等署名行。
+4. 允许包含 AI 署名（如 `Co-Authored-By: Claude Code <noreply@anthropic.com>`）等署名行。
 
 ### 4. 分批提交
 
